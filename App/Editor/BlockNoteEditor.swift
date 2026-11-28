@@ -1,4 +1,5 @@
 import Combine
+import Foundation
 import RedraftCore
 import SwiftUI
 import WebKit
@@ -44,6 +45,27 @@ struct BlockNoteEditor: NSViewRepresentable {
   final class Coordinator: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply,
     WKNavigationDelegate, WKUIDelegate
   {
+    private enum CheckpointError: LocalizedError {
+      case composing, importing, inProgress, unsynchronized
+
+      var errorDescription: String? {
+        switch self {
+        case .composing: "请先确认正在输入的文字，再试一次。"
+        case .importing: "图片还在导入，请等它出现在正文后再试一次。"
+        case .inProgress: "正在同步正文，请稍后再试。"
+        case .unsynchronized: "未能确认最新正文已同步，请检查当前稿件后再试。"
+        }
+      }
+    }
+
+    private struct Checkpoint {
+      let id: String
+      let token: String
+      let articleID: UUID
+      let continuation: CheckedContinuation<Void, any Error>
+      let timeout: Task<Void, Never>
+    }
+
     let model: WorkspaceViewModel
     let images: EditorImages
     weak var web: WKWebView?
@@ -63,6 +85,7 @@ struct BlockNoteEditor: NSViewRepresentable {
     private var exportSubscription: AnyCancellable?
     private var proofreadingSubscription: AnyCancellable?
     private var proofreading: (id: String, edit: ProofreadingEdit)?
+    private var pendingCheckpoint: Checkpoint?
 
     init(model: WorkspaceViewModel, resolver: any DocumentImageResolving) {
       self.model = model
@@ -73,6 +96,10 @@ struct BlockNoteEditor: NSViewRepresentable {
       }
       proofreadingSubscription = model.proofreadingEditRequested.sink { [weak self] edit in
         self?.applyProofreading(edit)
+      }
+      model.editorCheckpoint = { [weak self] in
+        guard let self, web != nil else { return }
+        try await checkpoint()
       }
     }
 
@@ -120,14 +147,79 @@ struct BlockNoteEditor: NSViewRepresentable {
       if let proofreading { finishProofreading(proofreading.id, applied: false) }
     }
 
-    private func export() async {
-      guard ready, let web, let window = web.window, let article = model.currentArticle?.document,
-        !model.composingInEditor, base?.revisionID == article.revisionID
-      else {
-        model.showNotice("请先确认输入的文字，等稿件就绪后再导出。")
+    private func checkpoint() async throws {
+      try Task.checkCancellation()
+      guard pendingCheckpoint == nil else { throw CheckpointError.inProgress }
+      guard ready, !needsReload, let web, isEntry(web.url), let articleID = base?.id,
+        articleID == model.currentArticle?.id
+      else { throw CheckpointError.unsynchronized }
+      let id = UUID().uuidString
+      let generation = token
+      try await withCheckedThrowingContinuation { continuation in
+        let timeout = Task { @MainActor [weak self] in
+          do { try await Task.sleep(for: .seconds(2)) } catch { return }
+          self?.finishCheckpoint(id, error: .unsynchronized)
+        }
+        pendingCheckpoint = Checkpoint(
+          id: id, token: generation, articleID: articleID, continuation: continuation,
+          timeout: timeout)
+        web.callAsyncJavaScript(
+          "return await window.redraft.checkpoint(token, id)",
+          arguments: ["token": generation, "id": id], in: nil, in: .page
+        ) { [weak self] result in
+          if case .success(let value) = result, value as? Bool == true { return }
+          self?.finishCheckpoint(id, error: .unsynchronized)
+        }
+      }
+      try Task.checkCancellation()
+      // Resuming the continuation yields to other main-actor work, including article switches.
+      guard ready, !needsReload, generation == token, web === self.web, base?.id == articleID,
+        model.currentArticle?.id == articleID
+      else { throw CheckpointError.unsynchronized }
+      if model.composingInEditor { throw CheckpointError.composing }
+    }
+
+    private func receiveCheckpoint(_ body: [String: Any]) {
+      guard let checkpoint = pendingCheckpoint, body["id"] as? String == checkpoint.id else {
         return
       }
+      guard body["token"] as? String == checkpoint.token, token == checkpoint.token,
+        ready, !needsReload, let base, let current = model.currentArticle?.document,
+        base.id == checkpoint.articleID, current.id == checkpoint.articleID,
+        base.blocks == current.blocks, body["version"] as? Int == pageVersion
+      else {
+        finishCheckpoint(checkpoint.id, error: .unsynchronized)
+        return
+      }
+      switch body["status"] as? String {
+      case "ready": finishCheckpoint(checkpoint.id)
+      case "composing": finishCheckpoint(checkpoint.id, error: .composing)
+      case "importing": finishCheckpoint(checkpoint.id, error: .importing)
+      default: finishCheckpoint(checkpoint.id, error: .unsynchronized)
+      }
+    }
+
+    private func finishCheckpoint(_ id: String, error: CheckpointError? = nil) {
+      guard let checkpoint = pendingCheckpoint, checkpoint.id == id else { return }
+      pendingCheckpoint = nil
+      checkpoint.timeout.cancel()
+      if let error {
+        checkpoint.continuation.resume(throwing: error)
+      } else {
+        checkpoint.continuation.resume()
+      }
+    }
+
+    private func invalidateCheckpoint() {
+      if let id = pendingCheckpoint?.id { finishCheckpoint(id, error: .unsynchronized) }
+    }
+
+    private func export() async {
       do {
+        try await checkpoint()
+        guard let web, let window = web.window, let article = model.currentArticle?.document else {
+          throw CheckpointError.unsynchronized
+        }
         let snapshot = try MarkdownExport(article: article, images: images)
         let value = try await web.callAsyncJavaScript(
           "return window.redraft.markdown(paths)", arguments: ["paths": snapshot.paths],
@@ -161,6 +253,7 @@ struct BlockNoteEditor: NSViewRepresentable {
     }
 
     func detach() {
+      invalidateCheckpoint()
       web = nil
       ready = false
       proofreadingSubscription?.cancel()
@@ -191,9 +284,11 @@ struct BlockNoteEditor: NSViewRepresentable {
         do {
           let blocks = try JSONSerialization.jsonObject(
             with: BlockNoteDocument.encode(article.blocks))
+          invalidateCheckpoint()
           cancelProofreading()
           token = UUID().uuidString
           pageVersion = 0
+          model.composingInEditor = false
           base = article
           needsReload = false
           images.reset(to: article.blocks)
@@ -251,9 +346,14 @@ struct BlockNoteEditor: NSViewRepresentable {
         let kind = body["kind"] as? String
       else { return }
       if kind == "ready" {
+        invalidateCheckpoint()
         ready = true
         base = nil
         synchronize()
+        return
+      }
+      if kind == "checkpoint" {
+        receiveCheckpoint(body)
         return
       }
       guard body["token"] as? String == token, let base, base.id == model.currentArticle?.id else {
@@ -360,6 +460,7 @@ struct BlockNoteEditor: NSViewRepresentable {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      invalidateCheckpoint()
       ready = false
       base = nil
       cancelProofreading()

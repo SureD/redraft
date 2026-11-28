@@ -14,9 +14,11 @@ type ProofreadingEdit = {
   paragraph: string; original: string; replacement: string;
 };
 type Selection = { id: string; location?: number; length?: number };
+type Checkpoint = "ready" | "composing" | "importing";
 type Message = { kind: "ready" }
   | { kind: "change"; token: string; blocks: Blocks; version: number; proofreadingID?: string }
   | ({ kind: "selection"; token: string } & Selection)
+  | { kind: "checkpoint"; id: string; token: string; version: number; status: Checkpoint }
   | { kind: "composition"; token: string; active: boolean } | { kind: "error"; token: string; message: string };
 
 declare global {
@@ -27,6 +29,7 @@ declare global {
     } };
     redraft: {
       open(data: Open): void; configure(data: Configuration): void; focus(): void;
+      checkpoint(token: string, id: string): Promise<boolean>;
       applyProofreading(edit: ProofreadingEdit): boolean; markdown(paths?: Record<string, string>): string;
     };
   }
@@ -40,6 +43,7 @@ function error(token: string, cause: unknown) {
   post({ kind: "error", token, message: cause instanceof Error ? cause.message : String(cause) });
 }
 const root = createRoot(host, { onUncaughtError: cause => error(current?.token ?? "", cause) });
+const compositionSettleMilliseconds = 30;
 
 // One ProseMirror history per authoritative token, not one history per block/render.
 class WritingSession {
@@ -52,6 +56,7 @@ class WritingSession {
   private readonly events = new AbortController();
   private composing = false;
   private finishTimer?: number;
+  private imageUploads = 0;
   private nextEditable?: boolean;
   private highlight: string | null = null;
   private selectionQueued = false;
@@ -68,8 +73,10 @@ class WritingSession {
     this.published = this.editor.prosemirrorState.doc;
   }
 
-  private upload(file: File) {
-    return uploadRaster(file, this.token, () => current === this && this.editable);
+  private async upload(file: File) {
+    this.imageUploads++;
+    try { return await uploadRaster(file, this.token, () => current === this && this.editable); }
+    finally { this.imageUploads--; }
   }
 
   render() {
@@ -92,7 +99,10 @@ class WritingSession {
       // On WebKit the DOM observer can still have the commit queued *after*
       // compositionend. Let the input and ProseMirror's end-composition pass finish.
       clearTimeout(this.finishTimer);
-      this.finishTimer = window.setTimeout(() => this.endComposition(), 30);
+      this.finishTimer = window.setTimeout(() => {
+        this.finishTimer = undefined;
+        this.endComposition();
+      }, compositionSettleMilliseconds);
     }, opts);
     body.addEventListener("keydown", event => {
       if (event.key !== "ArrowDown" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -127,6 +137,20 @@ class WritingSession {
     highlightStyle.textContent = "";
   }
 
+  async checkpoint(id: string): Promise<boolean> {
+    // Give ProseMirror's DOM observer a turn, and allow a confirmed candidate to settle.
+    await new Promise(resolve => window.setTimeout(resolve, 0));
+    if (this.finishTimer !== undefined) {
+      await new Promise(resolve => window.setTimeout(resolve, compositionSettleMilliseconds));
+    }
+    if (current !== this) return false;
+    if (!this.composing) this.publish();
+    const status = this.composing ? "composing" : this.imageUploads ? "importing" : "ready";
+    // This acknowledgement follows any pending changes on the same bridge.
+    post({ kind: "checkpoint", id, token: this.token, version: this.version, status });
+    return true;
+  }
+
   private publish(force = false) {
     if (current !== this || !this.editable) return;
     const doc = this.editor.prosemirrorState.doc;
@@ -142,6 +166,7 @@ class WritingSession {
   private beginComposition() {
     if (!this.editable) return;
     clearTimeout(this.finishTimer);
+    this.finishTimer = undefined;
     if (this.composing) return;
     this.composing = true;
     post({ kind: "composition", token: this.token, active: true });
@@ -304,6 +329,10 @@ window.redraft = {
   },
   configure(data) { current?.configure(data); },
   focus() { if (current?.editable) current.editor.focus(); },
+  async checkpoint(token, id) {
+    if (current?.token !== token) return false;
+    return current.checkpoint(id);
+  },
   applyProofreading(edit) { return current?.applyProofreading(edit) ?? false; },
   markdown(paths) {
     if (!current) return "";

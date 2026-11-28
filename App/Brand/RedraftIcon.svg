@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Redraft app icon</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#a74e3d"/>
+      <stop offset="1" stop-color="#692b24"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff8e9"/>
+      <stop offset="1" stop-color="#f0ddbf"/>
+    </linearGradient>
+  </defs>
+  <rect x="102" y="112" width="820" height="820" rx="184" fill="#45201b" fill-opacity=".2"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#tile)"/>
+  <rect x="102" y="102" width="820" height="820" rx="182" fill="none" stroke="#ffb18e" stroke-opacity=".36" stroke-width="4"/>
+
+  <g fill="#3c1712">
+    <path opacity=".17" transform="translate(0 17)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
+    <path opacity=".17" transform="translate(0 9)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
+  </g>
+  <path fill="url(#paper)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
+  <path fill="#d9b68c" d="M583 237v117q0 26 26 26h117Z"/>
+
+  <path d="M397 432h230m-230 101h208m-208 102h120" fill="none" stroke="#6a5141" stroke-width="24" stroke-linecap="round"/>
+  <path d="M383 557c70-7 142-32 246-42" fill="none" stroke="#a7372b" stroke-width="42" stroke-linecap="round"/>
+  <path d="m546 661 38-43 35 43" fill="none" stroke="#a7372b" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

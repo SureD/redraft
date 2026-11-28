@@ -7,6 +7,18 @@ struct WorkspaceCommands: Commands {
     CommandGroup(replacing: .newItem) {
       Button("新建文章", action: model.newArticle).keyboardShortcut("n", modifiers: .command)
     }
+    if model.libraryLocation != nil {
+      CommandGroup(after: .saveItem) {
+        Button("立即保存", action: model.saveWriting).keyboardShortcut("s", modifiers: .command)
+        Divider()
+        Button("导出当前稿为 SQLite…") { model.exportSQLite(currentOnly: true) }
+          .disabled(!model.canExportCurrentArticle || model.isExportingLibrary)
+        Button("导出整库为 SQLite…") { model.exportSQLite(currentOnly: false) }
+          .disabled(model.isExportingLibrary)
+        Divider()
+        Button("文章存储…") { model.showSheet(.libraryStorage) }
+      }
+    }
     CommandGroup(replacing: .appInfo) {
       Button("关于 Redraft") { model.showSheet(.about) }
     }

@@ -15,6 +15,18 @@ public final class ArticleSession {
     document: Article, versions: [ArticleVersion] = [], rounds: [AnnotationRound] = [],
     review: ReviewState = .idle
   ) throws {
+    let restored = try Self.validatedRestoration(
+      document: document, versions: versions, rounds: rounds, review: review)
+    self.document = restored.document
+    self.versions = versions
+    self.rounds = rounds
+    self.review = restored.review
+  }
+
+  /// Applies the same restoration checks to archive data without opening an editing session.
+  public nonisolated static func validatedRestoration(
+    document: Article, versions: [ArticleVersion], rounds: [AnnotationRound], review: ReviewState
+  ) throws -> (document: Article, review: ReviewState) {
     let document = document.normalized()
     let review: ReviewState = {
       if case .ready(let batch) = review { .ready(batch.normalized()) } else { review }
@@ -49,10 +61,7 @@ public final class ArticleSession {
     case .running: throw EditingError.invalidReview
     case .idle, .noSuggestions, .failed: break
     }
-    self.document = document
-    self.versions = versions
-    self.rounds = rounds
-    self.review = review
+    return (document, review)
   }
 
   deinit { reviewTask?.cancel() }

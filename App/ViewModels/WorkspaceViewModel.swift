@@ -16,14 +16,18 @@ final class WorkspaceViewModel: ObservableObject {
     }
   }
   var composingInEditor = false
+  var editorCheckpoint: (() async throws -> Void)?
   let exportMarkdown = PassthroughSubject<Void, Never>()
   let proofreadingEditRequested = PassthroughSubject<ProofreadingEdit, Never>()
   @Published private(set) var proofreadingApplyingID: UUID?
+  @Published private(set) var isExportingLibrary = false
+  @Published private(set) var lastSQLiteExport: URL?
   private let store: WorkspaceStore
   private let reviewProvider: any ReviewProviding
   private let proofreading: ProofreadingSession
   private var pendingProofreadingEdit: ProofreadingEdit?
   private var subscriptions: Set<AnyCancellable> = []
+  private var writingSave: Task<Void, any Error>?
   // A BlockNote undo can bring a removed block ID and its annotation scope back.
   private var removedMarks: [UUID: String] = [:]
 
@@ -63,6 +67,65 @@ final class WorkspaceViewModel: ObservableObject {
   var examples: [RewriteExample] { store.examples }
   private var currentSession: ArticleSession? { store.session(for: state.selectedArticleID) }
   var currentArticle: ArticleViewState? { currentSession.map(ArticleViewState.init(session:)) }
+  var libraryLocation: URL? { store.libraryLocation }
+  var currentSaveStatus: LibrarySaveStatus? {
+    guard let id = state.selectedArticleID, state.section == .articles else { return nil }
+    return store.saveStatus(for: id)
+  }
+  var canExportCurrentArticle: Bool {
+    guard let status = currentSaveStatus else { return false }
+    return status != .empty
+  }
+
+  func checkpointAndSave() async throws {
+    if let writingSave { return try await writingSave.value }
+    let task = Task {
+      try await editorCheckpoint?()
+      try store.flush()
+    }
+    writingSave = task
+    defer { writingSave = nil }
+    try await task.value
+  }
+
+  func saveWriting() {
+    state.notice = nil
+    Task {
+      do { try await checkpointAndSave() } catch {
+        if store.persistenceNotice == nil { showNotice("保存未完成：\(error.localizedDescription)") }
+      }
+    }
+  }
+
+  func revealLibrary() {
+    if let libraryLocation { NSWorkspace.shared.activateFileViewerSelecting([libraryLocation]) }
+  }
+
+  func exportSQLite(currentOnly: Bool) {
+    guard !isExportingLibrary, let libraryLocation, let window = NSApp.keyWindow else { return }
+    let articleID = currentOnly ? state.selectedArticleID : nil
+    guard !currentOnly || (canExportCurrentArticle && articleID != nil) else { return }
+    state.notice = nil
+    isExportingLibrary = true
+    Task {
+      defer { isExportingLibrary = false }
+      do {
+        try await checkpointAndSave()
+        guard
+          let destination = await SQLiteExportPanel.destination(
+            for: window, currentOnly: currentOnly, previous: lastSQLiteExport)
+        else { return }
+        try await checkpointAndSave()
+        try await Task.detached(priority: .userInitiated) {
+          try SQLiteLibrary.export(from: libraryLocation, to: destination, articleID: articleID)
+        }.value
+        lastSQLiteExport = destination
+        showNotice("已导出 SQLite：\(destination.lastPathComponent)")
+      } catch {
+        showNotice("SQLite 导出未完成：\(error.localizedDescription)")
+      }
+    }
+  }
 
   var proofreadingStatus: ProofreadingStatus { proofreading.status }
   var proofreadingSuggestions: [ProofreadingSuggestion] { proofreading.suggestions }
@@ -431,6 +494,8 @@ final class WorkspaceViewModel: ObservableObject {
       return
     case .statistics:
       guard currentArticle != nil else { return }
+    case .libraryStorage:
+      guard libraryLocation != nil else { return }
     case .shortcuts, .about:
       break
     }

@@ -2,6 +2,11 @@ import Combine
 import Foundation
 import RedraftCore
 
+enum LibrarySaveStatus: Equatable {
+  case empty, saving, saved
+  case failed(String)
+}
+
 /// Owns the article collection, not copies of the sessions' writable current documents.
 @MainActor
 final class WorkspaceStore: ObservableObject {
@@ -20,6 +25,7 @@ final class WorkspaceStore: ObservableObject {
   private var saveTask: Task<Void, Never>?
   private var saveFailures: [UUID: String] = [:]
   var persistenceNotice: String? { saveFailures.values.first }
+  var libraryLocation: URL? { library?.location }
 
   /// Explicitly in-memory for previews, injected sources and tests.
   init() { library = nil }
@@ -72,6 +78,13 @@ final class WorkspaceStore: ObservableObject {
 
   func session(for id: UUID?) -> ArticleSession? {
     sessions.first { $0.document.id == id }
+  }
+
+  func saveStatus(for id: UUID) -> LibrarySaveStatus? {
+    guard library != nil else { return nil }
+    if let failure = saveFailures[id] { return .failed(failure) }
+    if dirty.contains(id) { return .saving }
+    return saved[id] == nil ? .empty : .saved
   }
 
   func insert(_ document: Article) throws {
@@ -156,7 +169,6 @@ final class WorkspaceStore: ObservableObject {
     saveTask?.cancel()
     saveTask = nil
     guard let library, !dirty.isEmpty else { return }
-    let previousFailures = saveFailures
     var firstError: (any Error)?
     for session in sessions.reversed() where dirty.contains(session.document.id) {
       let id = session.document.id
@@ -178,10 +190,8 @@ final class WorkspaceStore: ObservableObject {
         firstError = firstError ?? error
       }
     }
-    if previousFailures != saveFailures {
-      objectWillChange.send()
-      changes.send()
-    }
+    objectWillChange.send()
+    changes.send()
     if let firstError { throw firstError }
   }
 }

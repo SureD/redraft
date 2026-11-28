@@ -10,13 +10,16 @@ targets:
     type: application
     platform: macOS
     sources:
-      - App
+      - path: App
+        excludes:
+          - Brand
       - path: WebEditor/dist
         type: folder
         buildPhase: resources
     dependencies:
       - package: RedraftCore
     settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       SWIFT_VERSION: "6.0"
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: dev.sured.Redraft

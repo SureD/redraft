@@ -15,7 +15,7 @@ enum ExampleFilter: String, CaseIterable {
   }
 }
 enum WorkspaceSheet: String, Identifiable {
-  case customMark, rewrite, shortcuts, statistics, about
+  case customMark, rewrite, shortcuts, statistics, about, libraryStorage
   var id: String { rawValue }
 }
 

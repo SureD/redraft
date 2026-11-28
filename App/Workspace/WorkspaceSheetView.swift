@@ -1,3 +1,4 @@
+import AppKit
 import RedraftCore
 import SwiftUI
 
@@ -32,6 +33,7 @@ struct WorkspaceSheetView: View {
     case .shortcuts: "快捷键"
     case .statistics: "字数统计"
     case .about: "关于 Redraft"
+    case .libraryStorage: "文章存储"
     }
   }
 
@@ -86,9 +88,8 @@ struct WorkspaceSheetView: View {
       dismissButton
     case .about:
       HStack(alignment: .top, spacing: 18) {
-        Text("R").font(.system(size: 44, weight: .semibold, design: .serif))
-          .frame(width: 70, height: 70).foregroundStyle(PaperTheme.paper)
-          .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+        Image(nsImage: NSApp.applicationIconImage)
+          .resizable().scaledToFit().frame(width: 70, height: 70).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 7) {
           Text("Redraft").font(.headline)
           Text("伴随式写作编辑器").foregroundStyle(.secondary)
@@ -99,9 +100,12 @@ struct WorkspaceSheetView: View {
       Text("文章保存在本机。Redraft 助手会随写作检查行文，你可以逐条把建议应用到正文。")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       dismissButton
+    case .libraryStorage:
+      libraryStorage
     case .shortcuts:
       VStack(spacing: 12) {
         shortcut("新建文章", "⌘ N")
+        shortcut("立即保存", "⌘ S")
         shortcut("切换文章库", "⌃ ⌘ S")
         shortcut("显示 Redraft 助手或阅读待处理批注", "⌘ ↩")
         Divider()
@@ -112,6 +116,53 @@ struct WorkspaceSheetView: View {
       }
       dismissButton
     }
+  }
+
+  @ViewBuilder private var libraryStorage: some View {
+    if let location = model.libraryLocation {
+      VStack(alignment: .leading, spacing: 10) {
+        Text("本地 SQLite 文章库").font(.headline)
+        storagePath(location)
+        HStack {
+          Button("在 Finder 中显示", action: model.revealLibrary)
+          Button("复制路径") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(location.path, forType: .string)
+          }
+        }
+      }
+      Text("正文、图片、表格、批注及改稿历史自动保存到本机。可从「更多」导出 SQLite 并选择副本所在的文件夹。")
+        .font(.callout).foregroundStyle(PaperTheme.secondaryText).fixedSize(
+          horizontal: false, vertical: true)
+      if case .failed(let reason) = model.currentSaveStatus {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(reason).font(.callout).foregroundStyle(PaperTheme.deletion).textSelection(.enabled)
+          Button("重试保存", action: model.saveWriting)
+        }
+      }
+      if let export = model.lastSQLiteExport {
+        Divider()
+        VStack(alignment: .leading, spacing: 10) {
+          Text("本次运行的最近导出").font(.headline)
+          storagePath(export)
+          Button("在 Finder 中显示导出的副本") {
+            NSWorkspace.shared.activateFileViewerSelecting([export])
+          }
+        }
+      }
+      dismissButton
+    }
+  }
+
+  private func storagePath(_ url: URL) -> some View {
+    Text(verbatim: url.path)
+      .font(.system(.callout, design: .monospaced))
+      .textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(10)
+      .background(PaperTheme.paper, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(PaperTheme.separator))
   }
 
   private var dismissButton: some View {

@@ -15,7 +15,9 @@ struct LibraryPersistenceTests {
     try incrementalAndAtomicWrites(folder.appendingPathComponent("faults.sqlite3"))
     try staleWriters(folder.appendingPathComponent("conflicts.sqlite3"))
     try unreadableLibraries(folder.appendingPathComponent("invalid.sqlite3"))
-    print("SQLite library: 5 scenarios passed")
+    try exportProtectsFiles(folder.appendingPathComponent("protected.sqlite3"))
+    try exportWithWriteAheadLog(folder.appendingPathComponent("wal-source.sqlite3"))
+    print("SQLite library: 8 scenarios passed")
   }
 
   private static func blankPaperAndAutosave(_ url: URL) async throws {
@@ -30,12 +32,15 @@ struct LibraryPersistenceTests {
     let store = try WorkspaceStore(libraryAt: url)
     let paper = Article(title: "", blocks: [DocumentBlock()])
     try store.insert(paper)
+    try expect(store.saveStatus(for: paper.id) == .empty, "An untouched sheet is not a saved draft")
     let session = try requireSession(paper.id, in: store)
     try session.updateDocument { $0.blocks[0].text.string = "正文里可找回的第一句话。" }
+    try expect(store.saveStatus(for: paper.id) == .saving, "The first edit is waiting for disk")
     // Exercise the timer, not just the lifecycle barrier. No explicit title or save action.
     try await eventually("First edit was not autosaved") {
       try WorkspaceStore(libraryAt: url).session(for: paper.id)?.document == session.document
     }
+    try expect(store.saveStatus(for: paper.id) == .saved, "Autosave publishes the durable state")
     let titled = Article(title: "", blocks: [DocumentBlock()])
     try store.insert(titled)
     let second = try requireSession(titled.id, in: store)
@@ -118,6 +123,11 @@ struct LibraryPersistenceTests {
     try expect(
       try WorkspaceStore(libraryAt: url).examples == next.examples,
       "Preserve global example order, not article load order")
+    try finished.beginReview(using: SuggestionFixture(block: root))
+    try await eventually("Pending export fixture did not finish") { finished.review.isReady }
+    try finished.rewrite(changeID: finished.review.changes[0].id, text: "待定文字", reason: "待定取舍")
+    try next.flush()
+    try exportRichLibrary(url, from: next, articleID: article.id)
     try finished.updateDocument { $0.title = "未立即落盘的改名" }
     try next.delete(article.id)
     try next.flush()
@@ -126,6 +136,37 @@ struct LibraryPersistenceTests {
       remaining.sessions.map(\.document) == [second.document] && remaining.examples.count == 1
         && remaining.examples.first?.articleID == later.id,
       "Deleting a dirty article removes just its blocks, history and examples without resurrection")
+  }
+
+  private static func exportRichLibrary(_ url: URL, from source: WorkspaceStore, articleID: UUID)
+    throws
+  {
+    let folder = url.deletingLastPathComponent()
+    let full = folder.appendingPathComponent("all-drafts.sqlite3")
+    let single = folder.appendingPathComponent("one-draft.sqlite3")
+    try SQLiteLibrary.export(from: url, to: full)
+    try SQLiteLibrary.export(from: url, to: single, articleID: articleID)
+    let restored = try WorkspaceStore(libraryAt: full)
+    let oneDraft = try WorkspaceStore(libraryAt: single)
+    let original = try requireSession(articleID, in: source)
+    for exported in [restored, oneDraft] {
+      let draft = try requireSession(articleID, in: exported)
+      try expect(
+        draft.document == original.document && draft.versions == original.versions
+          && draft.rounds == original.rounds && draft.review == original.review,
+        "Both exports keep rich text, image bytes, table identities, versions and review decisions")
+    }
+    try expect(
+      restored.sessions.map(\.document) == source.sessions.map(\.document)
+        && restored.examples == source.examples,
+      "Full export reopens with all articles in order and their examples")
+    try expect(
+      oneDraft.sessions.count == 1
+        && oneDraft.examples
+          == source.examples.filter {
+            $0.articleID == articleID
+          },
+      "Single-article export includes only the requested draft and its examples")
   }
 
   private static func incrementalAndAtomicWrites(_ url: URL) throws {
@@ -155,6 +196,9 @@ struct LibraryPersistenceTests {
     )
     try session.updateDocument { $0.blocks[0].text.string += "不会静默丢失。" }
     try expectFailure("Failed transaction must throw") { try store.flush() }
+    guard case .failed = store.saveStatus(for: article.id) else {
+      throw Failure("The current draft must show its disk failure")
+    }
     try expect(
       store.persistenceNotice != nil && session.document != durable,
       "Keep failed edits in memory and tell the UI")
@@ -229,6 +273,104 @@ struct LibraryPersistenceTests {
       "Do not initialize over another application's database")
   }
 
+  private static func exportProtectsFiles(_ url: URL) throws {
+    let store = try WorkspaceStore(libraryAt: url)
+    let original = Article(title: "保留稿件", blocks: [DocumentBlock()])
+    try store.insert(original)
+    try store.flush()
+    let library = try SQLiteLibrary(at: url)
+    try expect(
+      library.location.resolvingSymlinksInPath() == url.resolvingSymlinksInPath(),
+      "Report the actual file used by SQLite")
+    let folder = url.deletingLastPathComponent()
+    let existing = folder.appendingPathComponent("existing-backup.sqlite3")
+    try library.export(to: existing)
+    let originalFile = try Data(contentsOf: url)
+    let existingFile = try Data(contentsOf: existing)
+    let hardLink = folder.appendingPathComponent("hardlink.sqlite3")
+    try FileManager.default.linkItem(at: url, to: hardLink)
+    let sourceLink = folder.appendingPathComponent("symlink.sqlite3")
+    try FileManager.default.createSymbolicLink(at: sourceLink, withDestinationURL: url)
+    let missing = folder.appendingPathComponent("missing-source.sqlite3")
+    let danglingLink = folder.appendingPathComponent("dangling-link.sqlite3")
+    try FileManager.default.createSymbolicLink(at: danglingLink, withDestinationURL: missing)
+    let blocked = folder.appendingPathComponent("blocked.sqlite3")
+    let orphan = URL(fileURLWithPath: blocked.path + "-wal")
+    try Data([1, 2, 3]).write(to: orphan)
+    for unsafe in [url, existing, hardLink, sourceLink, danglingLink, blocked, orphan] {
+      try expectFailure("Reject unsafe export destination: \(unsafe.lastPathComponent)") {
+        try library.export(to: unsafe)
+      }
+    }
+    let invalid = folder.appendingPathComponent("invalid-export.sqlite3")
+    try expectFailure("A missing source must not create an empty database") {
+      try SQLiteLibrary.export(from: missing, to: invalid)
+    }
+    try expectFailure("Unknown articles must not produce empty exports") {
+      try library.export(to: invalid, articleID: UUID())
+    }
+    try expect(
+      try Data(contentsOf: url) == originalFile && Data(contentsOf: existing) == existingFile
+        && Data(contentsOf: hardLink) == originalFile
+        && Data(contentsOf: orphan) == Data([1, 2, 3]),
+      "A rejected export preserves existing files including the live database")
+    try sql(url, "UPDATE blocks SET payload = X'F00D'")
+    try expectFailure("A malformed record must fail backup validation") {
+      try library.export(to: invalid)
+    }
+    let wrongHistory = try SQLiteLibrary(at: folder.appendingPathComponent("wrong-history.sqlite3"))
+    let version = ArticleVersion(title: "另一篇稿件", document: Article(title: "另一篇稿件", blocks: []))
+    _ = try wrongHistory.save(
+      LibraryArticle(
+        document: original, pending: nil,
+        history: .init(versions: [version], rounds: [], examples: [])),
+      replacing: nil)
+    for scope in [nil, original.id] {
+      try expectFailure("History that Redraft cannot restore must fail backup validation") {
+        try wrongHistory.export(to: invalid, articleID: scope)
+      }
+    }
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    try expect(
+      !names.contains(missing.lastPathComponent) && !names.contains(invalid.lastPathComponent)
+        && !names.contains(where: { $0.hasPrefix(".redraft-export-") }),
+      "Failed backups publish no destination or private staging directory")
+  }
+
+  private static func exportWithWriteAheadLog(_ url: URL) throws {
+    let image = DocumentBlock(image: ImageContent(data: Data(repeating: 0xA5, count: 1_100_000)))
+    let original = Article(title: "WAL", blocks: [DocumentBlock(), image])
+    do {
+      let store = try WorkspaceStore(libraryAt: url)
+      try store.insert(original)
+      try store.flush()
+    }
+    try withSQL(url) { db in
+      try sql(db, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
+      let live = try WorkspaceStore(libraryAt: url)
+      let session = try requireSession(original.id, in: live)
+      let checkpointed = try Data(contentsOf: url)
+      try session.updateDocument { $0.blocks[0].text.string = "只在 WAL 中的已提交正文。" }
+      try live.flush()
+      try expect(
+        try Data(contentsOf: url) == checkpointed,
+        "Arrange committed data that still lives in the WAL")
+
+      let backup = url.deletingLastPathComponent().appendingPathComponent("portable.sqlite3")
+      try SQLiteLibrary.export(from: url, to: backup)
+      let files = FileManager.default
+      try expect(
+        !files.fileExists(atPath: backup.path + "-wal")
+          && !files.fileExists(atPath: backup.path + "-shm"),
+        "Export publishes a portable SQLite file")
+      let moved = url.deletingLastPathComponent().appendingPathComponent("moved-backup.sqlite3")
+      try files.moveItem(at: backup, to: moved)
+      let reopened = try requireSession(original.id, in: WorkspaceStore(libraryAt: moved))
+      try expect(
+        reopened.document == session.document, "Online backup includes committed WAL pages")
+    }
+  }
+
   private struct SuggestionFixture: ReviewProviding {
     var block: UUID
     var delay: Duration = .zero
@@ -277,10 +419,19 @@ struct LibraryPersistenceTests {
   }
 
   private static func sql(_ url: URL, _ statement: String) throws {
+    try withSQL(url) { try sql($0, statement) }
+  }
+
+  private static func withSQL(_ url: URL, _ work: (OpaquePointer) throws -> Void) throws {
     var db: OpaquePointer?
     let rc = sqlite3_open(url.path, &db)
     defer { sqlite3_close(db) }
-    guard rc == SQLITE_OK, sqlite3_exec(db, statement, nil, nil, nil) == SQLITE_OK else {
+    guard rc == SQLITE_OK, let db else { throw Failure(String(cString: sqlite3_errmsg(db))) }
+    try work(db)
+  }
+
+  private static func sql(_ db: OpaquePointer, _ statement: String) throws {
+    guard sqlite3_exec(db, statement, nil, nil, nil) == SQLITE_OK else {
       throw Failure(String(cString: sqlite3_errmsg(db)))
     }
   }

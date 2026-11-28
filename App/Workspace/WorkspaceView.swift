@@ -126,6 +126,9 @@ struct WorkspaceView: View {
       }
       ToolbarIcon(title: "新建文章 · ⌘N", symbol: "square.and.pencil", action: model.newArticle)
       Spacer(minLength: 12)
+      if let status = model.currentSaveStatus {
+        saveStatusButton(status)
+      }
       if model.currentArticle != nil && model.state.section == .articles {
         ToolbarIcon(
           title: proofreadingVisible ? "收起 Redraft 助手" : "展开 Redraft 助手",
@@ -141,6 +144,30 @@ struct WorkspaceView: View {
     .padding(.horizontal, 16)
     .frame(height: 48)
     .background(PaperTheme.paper)
+  }
+
+  private func saveStatusButton(_ status: LibrarySaveStatus) -> some View {
+    let label: (text: String, symbol: String) =
+      switch status {
+      case .empty: ("空白新稿", "doc")
+      case .saving: ("正在保存", "arrow.trianglehead.clockwise")
+      case .saved: ("已保存到本机", "checkmark.circle")
+      case .failed: ("保存失败", "exclamationmark.triangle")
+      }
+    let failure: String? = if case .failed(let reason) = status { reason } else { nil }
+    return Button {
+      model.showSheet(.libraryStorage)
+    } label: {
+      Label(label.text, systemImage: label.symbol)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(failure == nil ? PaperTheme.secondaryText : PaperTheme.deletion)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 32)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(failure ?? "查看文章保存的位置和 SQLite 导出记录")
+    .accessibilityHint("打开文章存储信息")
   }
 
   private var moreMenu: some View {
@@ -160,6 +187,18 @@ struct WorkspaceView: View {
         Button("复制摘录给 Agent", action: model.copyExcerptForAgent)
           .disabled(model.agentExcerpt == nil)
         Button("导出 Markdown 和附件…") { model.exportMarkdown.send() }
+        if model.libraryLocation != nil {
+          Button("导出当前稿为 SQLite…") { model.exportSQLite(currentOnly: true) }
+            .disabled(!model.canExportCurrentArticle || model.isExportingLibrary)
+        }
+        Divider()
+      }
+      if model.libraryLocation != nil {
+        Button(model.isExportingLibrary ? "正在导出 SQLite…" : "导出整库为 SQLite…") {
+          model.exportSQLite(currentOnly: false)
+        }
+        .disabled(model.isExportingLibrary)
+        Button("文章存储…") { model.showSheet(.libraryStorage) }
         Divider()
       }
       Button("字数统计") { model.showSheet(.statistics) }.disabled(model.currentArticle == nil)

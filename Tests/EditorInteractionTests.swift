@@ -86,12 +86,29 @@ struct EditorInteractionTests {
       "document.querySelector('.ProseMirror').dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))"
     )
     try window.waitFor("WebKit composition signal missing") { model.composingInEditor }
+    guard case .failure(let pending) = try checkpoint(model, in: window) else {
+      throw PaperTestFailure(message: "A save must not confirm an active IME candidate")
+    }
+    try expect(pending.localizedDescription.contains("确认正在输入的文字"), "Explain how to finish input")
     model.beginReview()
     try expect(!model.isEditorLocked, "A pending candidate must not be reviewed")
     _ = try window.js(
-      "document.querySelector('.ProseMirror').dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))"
-    )
-    try window.waitFor("Composition never released the document") { !model.composingInEditor }
+      """
+      const capture = window.redraft.checkpoint;
+      window.redraft.checkpoint = (token, id) => {
+        window.redraft.checkpoint = capture;
+        document.execCommand('insertText', false, '已确认');
+        document.querySelector('.ProseMirror').dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        return capture(token, id);
+      };
+      true;
+      """)
+    try checkpoint(model, in: window).get()
+    try expect(
+      !model.composingInEditor
+        && model.currentArticle?.blocks.last?.plainText.contains("已确认")
+          == true,
+      "Save must wait for newly confirmed composition text to reach the native article")
     model.beginReview()
     try window.waitFor("Demo annotation did not target the saved paragraph") {
       model.currentArticle?.phase == .ready
@@ -189,8 +206,27 @@ struct EditorInteractionTests {
         && assets.data(for: URL(fileURLWithPath: "/tmp/example.png")) == nil,
       "An image handle cannot introduce arbitrary files or non-image bytes")
     print(
-      "Real BlockNote window: focus, Chinese/emoji, split, undo, IME guard, proofreading, review, local image/table and article switching passed"
+      "Real BlockNote window: focus, Chinese/emoji, split, undo, IME save checkpoint, proofreading, review, local image/table and article switching passed"
     )
+  }
+
+  @MainActor private static func checkpoint(
+    _ model: WorkspaceViewModel, in window: OffscreenTestWindow
+  ) throws -> Result<Void, any Error> {
+    guard let checkpoint = model.editorCheckpoint else {
+      throw PaperTestFailure(message: "The live editor did not register its save checkpoint")
+    }
+    var result: Result<Void, any Error>?
+    Task { @MainActor in
+      do {
+        try await checkpoint()
+        result = .success(())
+      } catch {
+        result = .failure(error)
+      }
+    }
+    try window.waitFor("The native save checkpoint did not finish") { result != nil }
+    return result!
   }
 
   private static func expect(_ test: Bool, _ message: String) throws {

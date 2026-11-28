@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-11-28",
-  "reviewedSourceHash": "8323da3864a627be0da6322b8ea337ba709e6619e4b1f7b8cc057dcf4e390845",
+  "reviewedSourceHash": "d72682130eecc1edbf063b0aaa0cd61b3fced4f07d192c27c1a3690714622784",
   "packageDependency": {
     "from": "App",
     "to": "RedraftCore",
@@ -13,9 +13,10 @@
       "subtitle": "RedraftApp",
       "layer": "app",
       "status": "implemented",
-      "summary": "SwiftUI 打开本机 SQLite 稿库，创建空稿和右侧 Redraft 助手，装配设备端检查。",
+      "summary": "SwiftUI 打开本机 SQLite 稿库，创建空稿和右侧 Redraft 助手，协调关窗及退出前的保存。",
       "files": [
         "App/RedraftApp.swift",
+        "App/Platform/LibraryWindowCloseGuard.swift",
         "project.yml"
       ],
       "symbols": [
@@ -24,7 +25,8 @@
       ],
       "done": [
         "启动即进入正文，旧稿可在文章库中找回",
-        "窗口关闭、失焦与退出触发保存。打开失败时展示恢复提示，退出前可返回未保存的稿件"
+        "失焦写入已提交稿件，关闭窗口和退出先等编辑器确认正文并保存。打开失败时显示库路径和恢复提示",
+        "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标"
       ],
       "next": [],
       "evidence": [
@@ -34,7 +36,7 @@
         },
         {
           "file": "App/RedraftApp.swift",
-          "needle": "WorkspaceStore(libraryAt: SQLiteLibrary.location())"
+          "needle": "WorkspaceStore(libraryAt: location.get())"
         },
         {
           "file": "project.yml",
@@ -85,6 +87,7 @@
       "done": [
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴、斜杠菜单和整篇撤销",
         "组字确认后按文章与基准版本提交，保留既有批注的块身份",
+        "保存和导出时核对 WebKit 提交版本，等待已确认的组字并报告仍在进行的输入或图片导入",
         "本地资源加载和图片导入，正文中的图片引用使用资源标识",
         "深浅色主题统一原生标题和正文版式，批注按需打开并高亮对应块",
         "随写润色逐条应用并独立撤销，已有整轮批注可单独成稿"
@@ -141,6 +144,7 @@
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
         "文章库在宽窗内嵌，窄窗使用抽屉，切换稿件后回到正文",
+        "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及查看本次最近导出的文件",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
         "按段检查并隔离过期建议，采用时核对当前原文"
@@ -425,13 +429,14 @@
     {
       "id": "library",
       "title": "本地文章库",
-      "subtitle": "SQLite · Markdown 与附件",
+      "subtitle": "本机 SQLite · 独立副本 · Markdown",
       "layer": "adapters",
       "status": "implemented",
-      "summary": "SQLite 在本机按文章事务保存正文、图表和审阅历史。普通编辑仅重写变更块。Markdown 可连同本地附件导出。",
+      "summary": "SQLite 在本机按文章事务保存正文、图表和审阅历史。普通编辑只重写变更块，可导出单稿或整库的独立 SQLite，以及带附件的 Markdown。",
       "files": [
         "App/Models/SQLiteLibrary.swift",
         "App/Models/WorkspaceStore.swift",
+        "App/Platform/SQLiteExportPanel.swift",
         "App/Editor/MarkdownExport.swift",
         "Tests/LibraryPersistenceTests.swift"
       ],
@@ -444,7 +449,8 @@
       "done": [
         "空稿动笔后自动收录，退出重开能恢复版本、批注取舍及范例",
         "事务失败保留上一版，更改仍可重试；过期写入与删除会检查提交身份",
-        "损坏或不认识的库显示错误，导出目录同名时分别保存"
+        "损坏或不认识的库显示错误。SQLite 导出先校验，成功后生成独立的新文件，同名文件予以保留",
+        "备份可在独立工作库恢复，导出目录可由作者选择，包括 iCloud 云盘"
       ],
       "next": [],
       "evidence": [
@@ -455,6 +461,10 @@
         {
           "file": "App/Models/WorkspaceStore.swift",
           "needle": "func flush() throws"
+        },
+        {
+          "file": "App/Models/SQLiteLibrary.swift",
+          "needle": "func export(to destination: URL"
         },
         {
           "file": "App/Editor/MarkdownExport.swift",

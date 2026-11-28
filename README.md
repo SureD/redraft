@@ -13,10 +13,22 @@ Redraft 是一款原生 macOS 伴随式写作编辑器。左边写正文，右�
 - Core 的 `Article`、`DocumentBlock`、语义富文本、版本和审阅类型是统一数据契约；`ArticleSession` 持有一篇文章的当前文档、版本快照、本轮批注和历轮成稿，文档修改只能经会话提交。标题、图片、表格、格式和标记均属于同一份文档状态。
 - `WorkspaceStore` 持有文章会话集合和改写范例；`WorkspaceViewModel` 观察 Store，计算只读 `ArticleViewState`、筛选结果与统计。`WorkspaceState` 只保存当前窗口的选择、搜索、侧栏与弹窗草稿，不再复制正文。
 - `BlockNoteDocument` 在编辑页结构与带 ID 的 Core 文档之间转换。正文、附件和批注决策由文章会话负责；只有明确选择的新稿或外部正文更新才会重建编辑页。
-- 本地数据库默认在 `~/Library/Application Support/Redraft/Library.sqlite3`，开发时可用环境变量 `REDRAFT_LIBRARY_PATH` 指定独立的绝对文件路径。生产启动不填充示例稿；演示文章、插画和改稿规则在 `App/Preview` 中供注入与测试。
+- 生产启动不填充示例稿。演示文章、插画和改稿规则在 `App/Preview` 中供注入与测试。
 - 外部 Agent 会话接入、后台查证和自动归类属于后续工作。文章库默认收起；宽窗在左侧显示，窄窗打开抽屉，点选稿件后回到正文。Redraft 助手默认展开，跟随系统深浅色。
 
 [开发流程](devflow.md)
+
+## 写作保存、备份与恢复
+
+- **本地稿库。** 默认文件是 `~/Library/Application Support/Redraft/Library.sqlite3`。正文、格式、图片原始数据、表格、批注、版本和改写范例随稿件保存在数据库中。开始写作后，即使连续输入也会定期自动保存。按 `⌘S` 可立即保存，工具栏会显示当前稿是否已经写入本机。点保存状态或选择「文件 → 文章存储…」可复制实际路径并在 Finder 中定位。指定 `REDRAFT_LIBRARY_PATH` 时，这里显示本次使用的绝对路径。
+- **带走 SQLite。** 选择「文件 → 导出当前稿为 SQLite…」或「文件 → 导出整库为 SQLite…」，选择目录和新文件名。每次导出生成一个可以独立打开的 `.sqlite3` 文件，包含所选范围内的正文、附件和历史。每个导出文件都会经过校验，同名文件会保留。「文章存储」显示本次运行最近一次成功导出的完整路径。
+- **备份到 iCloud 云盘。** 已在 macOS 启用 iCloud 云盘时，可直接在导出对话框选择其中的文件夹。系统负责同步导出的文件，本机稿库继续保存在原来的位置。可在另一台设备的 iCloud 云盘中确认副本已出现。[Apple 的 iCloud 云盘设置说明](https://support.apple.com/en-us/118443)
+- **打开并核对备份。** 先将导出的文件复制到电脑上的一个独立位置，再从仓库根目录使用以下命令启动独立的 Redraft 实例。路径中可包含空格。启动后按 `⌃⌘S`，从文章库打开备份中的稿件。要继续在恢复的库中写作，可把副本放在长期使用的本机文件夹，并保留原始导出文件。
+
+```sh
+open -n --env 'REDRAFT_LIBRARY_PATH=/绝对路径/恢复副本.sqlite3' \
+  .build/Build/Products/Debug/Redraft.app
+```
 
 ## 数据与状态入口
 
@@ -53,7 +65,7 @@ Redraft 是一款原生 macOS 伴随式写作编辑器。左边写正文，右�
 | `make test-ui` | 验证注入数据、共享会话、过期润色建议的隔离、批注阅读与成稿 |
 | `make test-editor` | 在真实 WKWebView 中验证首焦点、编辑、组字、润色应用与撤销、图表和 Markdown 导出 |
 | `npm --prefix WebEditor test` | 对打包资源运行浏览器交互测试，需要先 `make web-editor`，以及本机安装的 Chrome 或环境变量 `REDRAFT_CHROME` 指定的 Chromium |
-| `make test-library` | 在临时 SQLite 库中验证保存、关闭重开、删除和错误处理 |
+| `make test-library` | 在临时 SQLite 库中验证保存、关闭重开、SQLite 导出和错误处理 |
 | `make snapshots` | 渲染真实原生视图，输出写作、文章库和批注的深浅色与窄窗截图到 `.build/ui-snapshots` |
 | `make lint` | 按随 Xcode 提供的 swift-format 默认规范检查全部 Swift 源码 |
 

@@ -163,6 +163,30 @@ test("proofreading refuses an active IME candidate and cannot cross a soft break
   assert.equal(applied.blocks[0].content[0].text, "很\n下一行");
 });
 
+test("a checkpoint follows the confirmed composition on the same bridge", async t => {
+  const p = await pageFor(t);
+  await open(p, [paragraph(a)]);
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  await p.waitForFunction(() => window.messages.some(m => m.kind === "composition" && m.active));
+  assert.equal(await p.evaluate(() => window.redraft.checkpoint("old-page", "stale")), false);
+  assert.equal(await p.evaluate(() => window.redraft.checkpoint("draft", "candidate")), true);
+  assert.deepEqual(await changes(p), []);
+  assert.deepEqual(await p.evaluate(() => window.messages.find(m => m.id === "candidate")), {
+    kind: "checkpoint", id: "candidate", token: "draft", version: 0, status: "composing",
+  });
+  await cdp.send("Input.insertText", { text: "你" });
+  assert.equal(await p.evaluate(() => window.redraft.checkpoint("draft", "confirmed")), true);
+  const bridge = await p.evaluate(() => window.messages);
+  const lastChange = bridge.findLast(m => m.kind === "change");
+  const checkpoint = bridge.find(m => m.id === "confirmed");
+  assert.equal(lastChange.blocks[0].content[0].text, "你");
+  assert.deepEqual(checkpoint, {
+    kind: "checkpoint", id: "confirmed", token: "draft", version: lastChange.version, status: "ready",
+  });
+  assert.ok(bridge.indexOf(lastChange) < bridge.indexOf(checkpoint));
+});
+
 test("rich paste preserves nested formatting and links, ignores remote images and uses one undo history", async t => {
   const p = await pageFor(t);
   await open(p, [paragraph(a)]);
@@ -253,6 +277,8 @@ test("native image replies are token-bound, raster size/type checked, Markdown r
   await p.evaluate(() => { window.delayImage = true; });
   await pasteFile(p);
   await p.waitForFunction(() => window.uploads.length === 1);
+  assert.equal(await p.evaluate(() => window.redraft.checkpoint("draft", "uploading")), true);
+  assert.equal(await p.evaluate(() => window.messages.find(m => m.id === "uploading").status), "importing");
   await open(p, [{ ...paragraph(b, [{ type: "text", text: `正文 ${asset}`, styles: {} },
     { type: "link", href: asset, content: [{ type: "text", text: "本文链接", styles: {} }] }]), children: [
     { id: c, type: "image", props: { url: asset, name: "春日" } },
