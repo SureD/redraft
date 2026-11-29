@@ -55,8 +55,8 @@ private final class CloseGate: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if closeApproved { return original?.windowShouldClose?(sender) ?? true }
     guard !saving else { return false }
-    if model.isExportingLibrary {
-      model.showNotice("请等 SQLite 导出结束后再关闭窗口。")
+    if model.isFinishingWriting {
+      model.showNotice("稿件正在加入发送队列，请稍等片刻。")
       return false
     }
     saving = true

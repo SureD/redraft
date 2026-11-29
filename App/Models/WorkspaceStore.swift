@@ -19,43 +19,22 @@ final class WorkspaceStore: ObservableObject {
   private var observations: [UUID: UUID] = [:]
   private var finishingReview: UUID?
 
-  private let library: SQLiteLibrary?
-  private var saved: [UUID: SQLiteLibrary.Commit] = [:]
+  private let library: MarkdownFolderLibrary?
+  private var saved: [UUID: MarkdownFolderLibrary.Commit] = [:]
   private var dirty: Set<UUID> = []
   private var saveTask: Task<Void, Never>?
   private var saveFailures: [UUID: String] = [:]
-  var persistenceNotice: String? { saveFailures.values.first }
+  private var folderNotice: String?
+  var persistenceNotice: String? { saveFailures.values.first ?? folderNotice }
   var libraryLocation: URL? { library?.location }
 
   /// Explicitly in-memory for previews, injected sources and tests.
   init() { library = nil }
 
-  /// Fail the entire open on an unreadable record. No empty writable replacement is returned.
   init(libraryAt url: URL) throws {
-    let library = try SQLiteLibrary(at: url)
+    let library = try MarkdownFolderLibrary(at: url)
     self.library = library
-    var exampleIDs: Set<UUID> = []
-    for commit in try library.load() {
-      let article = commit.article
-      let session = try ArticleSession(
-        document: article.document, versions: article.history.versions,
-        rounds: article.history.rounds,
-        review: article.pending.map(ReviewState.ready) ?? .idle)
-      let id = session.document.id
-      guard saved[id] == nil else { throw WorkspaceStoreError.duplicateArticle }
-      for example in article.history.examples {
-        guard exampleIDs.insert(example.value.id).inserted else {
-          throw WorkspaceStoreError.duplicateExample
-        }
-      }
-      saved[id] = commit
-      sessions.append(session)
-      orderedExamples.append(contentsOf: article.history.examples)
-      attach(session)
-    }
-    orderedExamples.sort { lhs, rhs in
-      lhs.position == rhs.position ? lhs.value.id < rhs.value.id : lhs.position < rhs.position
-    }
+    try apply(library.load())
   }
 
   convenience init(seed: WorkspaceSeed) throws {
@@ -78,6 +57,87 @@ final class WorkspaceStore: ObservableObject {
 
   func session(for id: UUID?) -> ArticleSession? {
     sessions.first { $0.document.id == id }
+  }
+
+  func articleLocation(for id: UUID) -> URL? { saved[id]?.location }
+
+  static func legacyLocation() throws -> URL { try LegacyLibraryReader.location() }
+
+  func reloadFolder() throws {
+    guard let library else { return }
+    try flush()
+    try apply(library.load(cached: cachedFiles))
+  }
+
+  @discardableResult
+  func importLegacyLibrary(at url: URL) throws -> Int {
+    guard let library else { return 0 }
+    try flush()
+    let articles = try LegacyLibraryReader(at: url).load()
+    let imported: Int
+    do {
+      imported = try library.importLegacy(articles, cached: cachedFiles)
+    } catch {
+      try? reloadFolder()
+      throw error
+    }
+    try reloadFolder()
+    return imported
+  }
+
+  private var cachedFiles: [URL: MarkdownFolderLibrary.Commit] {
+    Dictionary(uniqueKeysWithValues: saved.values.map { ($0.location, $0) })
+  }
+
+  private func apply(_ contents: MarkdownFolderLibrary.Contents) throws {
+    var next: [UUID: MarkdownFolderLibrary.Commit] = [:]
+    var examples: [LibraryArticle.Example] = []
+    var exampleIDs: Set<UUID> = []
+    let sessionsByID = Dictionary(uniqueKeysWithValues: sessions.map { ($0.document.id, $0) })
+    let retained = sessions.filter {
+      guard let old = saved[$0.document.id] else { return true }
+      return contents.unreadable.contains(old.location)
+    }
+    let keptFiles = retained.compactMap { saved[$0.document.id] }
+    let updated = try (contents.commits + keptFiles).map { commit in
+      let article = commit.article
+      let id = article.document.id
+      guard next.updateValue(commit, forKey: id) == nil else {
+        throw WorkspaceStoreError.duplicateArticle
+      }
+      for example in article.history.examples {
+        guard exampleIDs.insert(example.value.id).inserted else {
+          throw WorkspaceStoreError.duplicateExample
+        }
+        examples.append(example)
+      }
+      if let existing = sessionsByID[id], saved[id]?.article == article { return existing }
+      return try article.makeSession()
+    }
+    let merged = retained.filter { saved[$0.document.id] == nil } + updated
+    var nextObservations: [UUID: UUID] = [:]
+    for session in merged {
+      let id = session.document.id
+      if sessionsByID[id] === session { nextObservations[id] = observations[id] }
+    }
+    for session in sessions {
+      let id = session.document.id
+      if nextObservations[id] == nil, let token = observations[id] {
+        session.removeObserver(token)
+        session.cancelReview()
+      }
+    }
+    observations = nextObservations
+    for session in merged where observations[session.document.id] == nil { attach(session) }
+    let previousNotice = folderNotice
+    folderNotice = contents.notice
+    saved = next
+    if merged.elementsEqual(sessions, by: { $0 === $1 }), previousNotice == folderNotice { return }
+    sessions = merged
+    orderedExamples = examples.sorted { lhs, rhs in
+      lhs.position == rhs.position ? lhs.value.id < rhs.value.id : lhs.position < rhs.position
+    }
+    changes.send()
   }
 
   func saveStatus(for id: UUID) -> LibrarySaveStatus? {

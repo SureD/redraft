@@ -33,7 +33,8 @@ struct WorkspaceSheetView: View {
     case .shortcuts: "快捷键"
     case .statistics: "字数统计"
     case .about: "关于 Redraft"
-    case .libraryStorage: "文章存储"
+    case .libraryStorage: "稿件文件夹"
+    case .notionSettings: "保存到 Notion"
     }
   }
 
@@ -102,6 +103,8 @@ struct WorkspaceSheetView: View {
       dismissButton
     case .libraryStorage:
       libraryStorage
+    case .notionSettings:
+      NotionSettingsView(model: model)
     case .shortcuts:
       VStack(spacing: 12) {
         shortcut("新建文章", "⌘ N")
@@ -121,7 +124,7 @@ struct WorkspaceSheetView: View {
   @ViewBuilder private var libraryStorage: some View {
     if let location = model.libraryLocation {
       VStack(alignment: .leading, spacing: 10) {
-        Text("本地 SQLite 文章库").font(.headline)
+        Text("本地文件夹").font(.headline)
         storagePath(location)
         HStack {
           Button("在 Finder 中显示", action: model.revealLibrary)
@@ -131,7 +134,7 @@ struct WorkspaceSheetView: View {
           }
         }
       }
-      Text("正文、图片、表格、批注及改稿历史自动保存到本机。可从「更多」导出 SQLite 并选择副本所在的文件夹。")
+      Text("每篇文章自动保存为 Markdown 文件。图片通过相对路径与稿件保存在同一文件夹内。")
         .font(.callout).foregroundStyle(PaperTheme.secondaryText).fixedSize(
           horizontal: false, vertical: true)
       if case .failed(let reason) = model.currentSaveStatus {
@@ -140,14 +143,12 @@ struct WorkspaceSheetView: View {
           Button("重试保存", action: model.saveWriting)
         }
       }
-      if let export = model.lastSQLiteExport {
+      if let article = model.articleLocation {
         Divider()
         VStack(alignment: .leading, spacing: 10) {
-          Text("本次运行的最近导出").font(.headline)
-          storagePath(export)
-          Button("在 Finder 中显示导出的副本") {
-            NSWorkspace.shared.activateFileViewerSelecting([export])
-          }
+          Text("当前稿件").font(.headline)
+          storagePath(article)
+          Button("在 Finder 中显示当前稿", action: model.revealArticle)
         }
       }
       dismissButton

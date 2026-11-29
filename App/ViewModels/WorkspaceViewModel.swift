@@ -20,8 +20,9 @@ final class WorkspaceViewModel: ObservableObject {
   let exportMarkdown = PassthroughSubject<Void, Never>()
   let proofreadingEditRequested = PassthroughSubject<ProofreadingEdit, Never>()
   @Published private(set) var proofreadingApplyingID: UUID?
-  @Published private(set) var isExportingLibrary = false
-  @Published private(set) var lastSQLiteExport: URL?
+  @Published private(set) var isFinishingWriting = false
+  let publishingQueue: NotionPublishingQueue?
+  let notionUnavailable: String?
   private let store: WorkspaceStore
   private let reviewProvider: any ReviewProviding
   private let proofreading: ProofreadingSession
@@ -34,10 +35,14 @@ final class WorkspaceViewModel: ObservableObject {
   init(
     store: WorkspaceStore, reviewProvider: any ReviewProviding,
     proofreadingProvider: (any ProofreadingProviding)? = nil,
-    proofreadingDelay: Duration = .milliseconds(750)
+    proofreadingDelay: Duration = .milliseconds(750),
+    publishingQueue: NotionPublishingQueue? = nil,
+    notionUnavailable: String? = nil
   ) {
     self.store = store
     self.reviewProvider = reviewProvider
+    self.publishingQueue = publishingQueue
+    self.notionUnavailable = notionUnavailable
     proofreading = ProofreadingSession(provider: proofreadingProvider, delay: proofreadingDelay)
     var state = WorkspaceState()
     state.selectedArticleID = store.sessions.first?.document.id
@@ -48,6 +53,9 @@ final class WorkspaceViewModel: ObservableObject {
       self?.objectWillChange.send()
     }.store(in: &subscriptions)
     proofreading.objectWillChange.sink { [weak self] _ in
+      self?.objectWillChange.send()
+    }.store(in: &subscriptions)
+    publishingQueue?.objectWillChange.sink { [weak self] _ in
       self?.objectWillChange.send()
     }.store(in: &subscriptions)
     refreshProofreading()
@@ -68,13 +76,31 @@ final class WorkspaceViewModel: ObservableObject {
   private var currentSession: ArticleSession? { store.session(for: state.selectedArticleID) }
   var currentArticle: ArticleViewState? { currentSession.map(ArticleViewState.init(session:)) }
   var libraryLocation: URL? { store.libraryLocation }
+  var articleLocation: URL? {
+    guard state.section == .articles, let id = state.selectedArticleID else { return nil }
+    return store.articleLocation(for: id)
+  }
   var currentSaveStatus: LibrarySaveStatus? {
     guard let id = state.selectedArticleID, state.section == .articles else { return nil }
     return store.saveStatus(for: id)
   }
-  var canExportCurrentArticle: Bool {
+  var canFinishWriting: Bool {
     guard let status = currentSaveStatus else { return false }
-    return status != .empty
+    return status != .empty && !isFinishingWriting
+  }
+  var notionStatus: NotionPublicationStatus? {
+    guard state.section == .articles, let article = currentSession?.document else { return nil }
+    return publishingQueue?.status(for: article)
+  }
+  var isPublishingToNotion: Bool {
+    switch notionStatus {
+    case .queued, .sending: true
+    default: false
+    }
+  }
+  var notionInspectionURL: URL? {
+    guard let article = currentSession?.document else { return nil }
+    return publishingQueue?.inspectionURL(for: article)
   }
 
   func checkpointAndSave() async throws {
@@ -98,31 +124,59 @@ final class WorkspaceViewModel: ObservableObject {
   }
 
   func revealLibrary() {
-    if let libraryLocation { NSWorkspace.shared.activateFileViewerSelecting([libraryLocation]) }
+    if let libraryLocation { NSWorkspace.shared.open(libraryLocation) }
   }
 
-  func exportSQLite(currentOnly: Bool) {
-    guard !isExportingLibrary, let libraryLocation, let window = NSApp.keyWindow else { return }
-    let articleID = currentOnly ? state.selectedArticleID : nil
-    guard !currentOnly || (canExportCurrentArticle && articleID != nil) else { return }
-    state.notice = nil
-    isExportingLibrary = true
+  func revealArticle() {
+    if let articleLocation { NSWorkspace.shared.activateFileViewerSelecting([articleLocation]) }
+  }
+
+  func reloadFolder(manual: Bool = true) {
+    guard libraryLocation != nil else { return }
+    if manual { state.notice = nil }
     Task {
-      defer { isExportingLibrary = false }
       do {
         try await checkpointAndSave()
-        guard
-          let destination = await SQLiteExportPanel.destination(
-            for: window, currentOnly: currentOnly, previous: lastSQLiteExport)
-        else { return }
-        try await checkpointAndSave()
-        try await Task.detached(priority: .userInitiated) {
-          try SQLiteLibrary.export(from: libraryLocation, to: destination, articleID: articleID)
-        }.value
-        lastSQLiteExport = destination
-        showNotice("已导出 SQLite：\(destination.lastPathComponent)")
+        try store.reloadFolder()
+        if currentSession == nil { newArticle() }
+        if manual { showNotice("已重新读取稿件文件夹。") }
       } catch {
-        showNotice("SQLite 导出未完成：\(error.localizedDescription)")
+        if manual { showNotice("读取稿件文件夹未完成：\(error.localizedDescription)") }
+      }
+    }
+  }
+
+  func finishWriting() {
+    guard canFinishWriting, let id = currentSession?.document.id else { return }
+    if case .published(let url) = notionStatus {
+      NSWorkspace.shared.open(url)
+      return
+    }
+    guard let publishingQueue, publishingQueue.destination != nil else {
+      showSheet(.notionSettings)
+      return
+    }
+    switch notionStatus {
+    case .queued, .sending: return
+    case .waiting(let reason), .needsAttention(let reason):
+      showNotice(reason)
+      showSheet(.notionSettings)
+      return
+    default: break
+    }
+    isFinishingWriting = true
+    state.notice = nil
+    Task {
+      defer { isFinishingWriting = false }
+      do {
+        try await checkpointAndSave()
+        guard let article = currentArticle, article.id == id, state.section == .articles else {
+          showNotice("当前稿件已切换，请在要归档的稿件里重新点「写完」。")
+          return
+        }
+        try publishingQueue.enqueue(article.document, title: article.displayTitle)
+      } catch {
+        showNotice("未能加入 Notion 发送队列：\(error.localizedDescription)")
       }
     }
   }
@@ -494,7 +548,7 @@ final class WorkspaceViewModel: ObservableObject {
       return
     case .statistics:
       guard currentArticle != nil else { return }
-    case .libraryStorage:
+    case .libraryStorage, .notionSettings:
       guard libraryLocation != nil else { return }
     case .shortcuts, .about:
       break

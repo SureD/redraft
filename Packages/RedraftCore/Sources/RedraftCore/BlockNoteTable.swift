@@ -32,7 +32,10 @@ struct BlockNoteCell: Equatable, Codable, Sendable {
     .filter { !$0.text.isEmpty }
   }
 
-  private init(content: BlockNoteInline) { self.content = content }
+  init(content: BlockNoteInline, props: BlockNoteProps = [:]) {
+    self.content = content
+    self.props = props
+  }
 
   var json: BlockNoteJSON {
     .object([

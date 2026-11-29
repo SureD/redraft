@@ -1,23 +1,26 @@
+import Darwin
 import Foundation
 import RedraftCore
 import SQLite3
 
-/// Standalone integration tests: every open creates a new SQLite connection; no production path
-/// or demo seed is used. Faults are injected by a separate SQLite client, not a mock store.
+/// Uses only disposable folders. SQL builds a legacy fixture for the read-only upgrade path.
 @main
 @MainActor
 struct LibraryPersistenceTests {
   static func main() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    try await blankPaperAndAutosave(folder.appendingPathComponent("scratch.sqlite3"))
-    try await archiveAndReview(folder.appendingPathComponent("review.sqlite3"))
-    try incrementalAndAtomicWrites(folder.appendingPathComponent("faults.sqlite3"))
-    try staleWriters(folder.appendingPathComponent("conflicts.sqlite3"))
-    try unreadableLibraries(folder.appendingPathComponent("invalid.sqlite3"))
-    try exportProtectsFiles(folder.appendingPathComponent("protected.sqlite3"))
-    try exportWithWriteAheadLog(folder.appendingPathComponent("wal-source.sqlite3"))
-    print("SQLite library: 8 scenarios passed")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try await blankPaperAndAutosave(subfolder("drafts", in: folder))
+    try await archiveAndReview(subfolder("review", in: folder))
+    try externalEditsAndRefresh(subfolder("external", in: folder))
+    try externalAttachments(subfolder("attachments", in: folder))
+    try atomicFailureAndRetry(subfolder("faults", in: folder))
+    try staleWritersAndTrash(subfolder("conflicts", in: folder))
+    try unreadableFilesAndLinks(subfolder("unreadable", in: folder))
+    try migration(
+      subfolder("migration", in: folder), from: folder.appendingPathComponent("legacy.sqlite3"))
+    print("Markdown folder: 8 scenarios passed")
   }
 
   private static func blankPaperAndAutosave(_ url: URL) async throws {
@@ -89,7 +92,8 @@ struct LibraryPersistenceTests {
     try expect(
       try BlockNoteDocument.encode(cold.document.blocks)
         == BlockNoteDocument.encode(session.document.blocks),
-      "Nested types, editor metadata, cell IDs and inline marks survive SQLite")
+      "Nested types, editor metadata, cell IDs and inline marks survive Markdown and its hidden companion record"
+    )
     session.cancelReview()
     try session.beginReview(using: SuggestionFixture(block: root))
     try await eventually("Review fixture did not become ready") { session.review.isReady }
@@ -127,7 +131,12 @@ struct LibraryPersistenceTests {
     try await eventually("Pending export fixture did not finish") { finished.review.isReady }
     try finished.rewrite(changeID: finished.review.changes[0].id, text: "待定文字", reason: "待定取舍")
     try next.flush()
-    try exportRichLibrary(url, from: next, articleID: article.id)
+    let publicURL = try requireURL(article.id, in: next)
+    let publicBody = try String(contentsOf: publicURL, encoding: .utf8)
+    try expect(
+      publicBody.contains("混排稿") && publicBody.contains("| 地区 | 温度 |")
+        && publicBody.contains("assets/redraft/") && !publicBody.contains("待定取舍"),
+      "Finder Markdown contains the active draft, attachments and table but no private review data")
     try finished.updateDocument { $0.title = "未立即落盘的改名" }
     try next.delete(article.id)
     try next.flush()
@@ -138,237 +147,272 @@ struct LibraryPersistenceTests {
       "Deleting a dirty article removes just its blocks, history and examples without resurrection")
   }
 
-  private static func exportRichLibrary(_ url: URL, from source: WorkspaceStore, articleID: UUID)
-    throws
-  {
-    let folder = url.deletingLastPathComponent()
-    let full = folder.appendingPathComponent("all-drafts.sqlite3")
-    let single = folder.appendingPathComponent("one-draft.sqlite3")
-    try SQLiteLibrary.export(from: url, to: full)
-    try SQLiteLibrary.export(from: url, to: single, articleID: articleID)
-    let restored = try WorkspaceStore(libraryAt: full)
-    let oneDraft = try WorkspaceStore(libraryAt: single)
-    let original = try requireSession(articleID, in: source)
-    for exported in [restored, oneDraft] {
-      let draft = try requireSession(articleID, in: exported)
-      try expect(
-        draft.document == original.document && draft.versions == original.versions
-          && draft.rounds == original.rounds && draft.review == original.review,
-        "Both exports keep rich text, image bytes, table identities, versions and review decisions")
-    }
-    try expect(
-      restored.sessions.map(\.document) == source.sessions.map(\.document)
-        && restored.examples == source.examples,
-      "Full export reopens with all articles in order and their examples")
-    try expect(
-      oneDraft.sessions.count == 1
-        && oneDraft.examples
-          == source.examples.filter {
-            $0.articleID == articleID
-          },
-      "Single-article export includes only the requested draft and its examples")
-  }
-
-  private static func incrementalAndAtomicWrites(_ url: URL) throws {
-    let image = DocumentBlock(image: ImageContent(data: Data(repeating: 0xFA, count: 256 * 1024)))
-    let text = DocumentBlock(text: RichTextContent(string: "原文"))
-    let article = Article(title: "附图", blocks: [text, image])
-    let other = Article(title: "另一篇", blocks: [DocumentBlock()])
+  private static func externalEditsAndRefresh(_ url: URL) throws {
+    let nested = try subfolder("2026", in: url)
+    let file = nested.appendingPathComponent("读写.MARKDOWN")
+    let original = "# 工作日志\n\n先由其他编辑器写入。\n"
+    try original.write(to: file, atomically: true, encoding: .utf8)
     let store = try WorkspaceStore(libraryAt: url)
-    try store.insert(article)
-    try store.insert(other)
-    let session = try requireSession(article.id, in: store)
-    session.saveVersion(title: "带图初稿")
+    let session = try onlySession(store)
+    let id = session.document.id
+    try expect(
+      session.document.title == "工作日志" && store.articleLocation(for: id)?.path == file.path,
+      "Nested files and case-insensitive Markdown extensions open in place")
+    try store.reloadFolder()
+    try expect(store.session(for: id) === session, "Refresh preserves the live unmodified session")
+    try expect(
+      try String(contentsOf: file, encoding: .utf8) == original,
+      "Opening and refreshing an external file never rewrites it")
+    let mark = session.document.blocks[0].id
+    try session.updateDocument { $0.marks[mark] = "旧批注" }
+    let version = session.saveVersion(title: "外部编辑前")
     try store.flush()
-    try sql(
-      url,
-      """
-      CREATE TRIGGER protect_image BEFORE UPDATE ON blocks WHEN old.id = '\(image.id)' BEGIN SELECT RAISE(ABORT, 'rewrote image'); END;
-      CREATE TRIGGER protect_history BEFORE UPDATE ON history BEGIN SELECT RAISE(ABORT, 'rewrote history'); END;
-      CREATE TRIGGER protect_other BEFORE UPDATE ON articles WHEN old.id = '\(other.id)' BEGIN SELECT RAISE(ABORT, 'rewrote another article'); END;
-      """)
-    try session.updateDocument { $0.blocks[0].text.string += "。" }
-    try store.flush()
-    let durable = session.document
-    try sql(
-      url,
-      "CREATE TRIGGER full_disk BEFORE UPDATE ON blocks BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END"
-    )
-    try session.updateDocument { $0.blocks[0].text.string += "不会静默丢失。" }
-    try expectFailure("Failed transaction must throw") { try store.flush() }
-    guard case .failed = store.saveStatus(for: article.id) else {
-      throw Failure("The current draft must show its disk failure")
-    }
+    try "# 外部更新\n\n另一位作者刚写入。\n".write(to: file, atomically: true, encoding: .utf8)
+    try store.reloadFolder()
+    let reloaded = try requireSession(id, in: store)
     try expect(
-      store.persistenceNotice != nil && session.document != durable,
-      "Keep failed edits in memory and tell the UI")
+      reloaded !== session && reloaded.document.title == "外部更新"
+        && reloaded.document.blocks[0].plainText == "另一位作者刚写入。"
+        && reloaded.document.marks.isEmpty && reloaded.versions == [version],
+      "Reload external bytes, retire a stale mark and preserve safe history")
+    let revision = reloaded.document.revisionID
+    try store.reloadFolder()
     try expect(
-      try requireSession(article.id, in: WorkspaceStore(libraryAt: url)).document == durable,
-      "A failed block write must roll back the revision and the entire edit")
-    try sql(url, "DROP TRIGGER full_disk")
-    try store.flush()
+      store.session(for: id) === reloaded && reloaded.document.revisionID == revision,
+      "A repeated refresh does not synthesize a new pending revision")
+    let moved = nested.appendingPathComponent("改名后.md")
+    try FileManager.default.moveItem(at: file, to: moved)
+    try store.reloadFolder()
+    let movedSession = try onlySession(store)
     try expect(
-      store.persistenceNotice == nil
-        && (try requireSession(article.id, in: WorkspaceStore(libraryAt: url))).document
-          == session.document,
-      "Retry saves without another edit")
-    try sql(
-      url,
-      "CREATE TRIGGER refuse_delete BEFORE DELETE ON articles BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END"
-    )
-    try expectFailure("Failed deletion must throw") { try store.delete(article.id) }
-    try expect(
-      store.session(for: article.id) != nil
-        && (try WorkspaceStore(libraryAt: url)).sessions.count == 2,
-      "A failed delete keeps both the local and disk copies")
+      movedSession.document.title == "外部更新"
+        && store.articleLocation(for: movedSession.document.id)?.path == moved.path,
+      "Finder renames are reflected without recreating the prior path")
   }
 
-  private static func staleWriters(_ url: URL) throws {
-    let current = try WorkspaceStore(libraryAt: url)
-    let article = Article(title: "原稿", blocks: [DocumentBlock()])
-    try current.insert(article)
-    try current.flush()
+  private static func externalAttachments(_ url: URL) throws {
+    let file = url.appendingPathComponent("插图.md")
+    let assets = try subfolder("assets", in: url)
+    let image = assets.appendingPathComponent("白 空.png")
+    try "# 插图\n\n![白图](assets/白%20空.png)\n".write(to: file, atomically: true, encoding: .utf8)
+    let store = try WorkspaceStore(libraryAt: url)
+    let initial = try onlySession(store)
+    try expect(
+      initial.document.blocks.allSatisfy { $0.image == nil },
+      "A missing image is still a readable Markdown link")
+    let png = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="
+    )!
+    try png.write(to: image)
+    try store.reloadFolder()
+    let loaded = try onlySession(store)
+    try expect(
+      loaded.document.blocks.compactMap(\.image).first?.data == png,
+      "An arriving relative attachment invalidates the read cache")
+    try loaded.updateDocument { $0.title = "修改稿" }
+    try store.flush()
+    let reopened = try requireSession(loaded.document.id, in: WorkspaceStore(libraryAt: url))
+    try expect(
+      reopened.document == loaded.document, "Image bytes and the relative reference reopen together"
+    )
+    try expect(
+      try Data(contentsOf: image) == png,
+      "Saving a document never rewrites its external image file")
+    try FileManager.default.removeItem(at: image)
+    try loaded.updateDocument { $0.title = "不能重造刚从磁盘移走的附件" }
+    try expectFailure("Attachment removal must be treated as an external edit") {
+      try store.flush()
+    }
+    try expect(
+      !FileManager.default.fileExists(atPath: image.path), "External deletion remains respected")
+  }
+
+  private static func atomicFailureAndRetry(_ url: URL) throws {
+    let child = try subfolder("原稿路径", in: url)
+    let file = child.appendingPathComponent("记录.md")
+    try "# 原稿\n\n保存前。\n".write(to: file, atomically: true, encoding: .utf8)
+    let store = try WorkspaceStore(libraryAt: url)
+    let session = try onlySession(store)
+    let history = session.saveVersion(title: "原稿版本")
+    try session.updateDocument { $0.title = "已经保存" }
+    try store.flush()
+    let previous = try Data(contentsOf: file)
+    try session.updateDocument { $0.title = "重试保存" }
+    if geteuid() != 0 {
+      let fm = FileManager.default
+      try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: child.path)
+      do {
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: child.path) }
+        try expectFailure("Markdown write should fail after preparing the record") {
+          try store.flush()
+        }
+        guard case .failed = store.saveStatus(for: session.document.id) else {
+          throw Failure("A failed autosave must be visible")
+        }
+        let reopened = try onlySession(WorkspaceStore(libraryAt: url))
+        try expect(
+          try Data(contentsOf: file) == previous && reopened.document.title == "已经保存"
+            && reopened.versions == [history],
+          "Both Markdown and the matching old history survive a partial write")
+      }
+    }
+    try store.flush()
+    try expect(
+      store.saveStatus(for: session.document.id) == .saved
+        && (try onlySession(WorkspaceStore(libraryAt: url))).document == session.document,
+      "The same in-memory edits save when access returns")
+  }
+
+  private static func staleWritersAndTrash(_ url: URL) throws {
+    let first = Article(title: "同名", blocks: [DocumentBlock(text: .init(string: "第一篇"))])
+    let second = Article(title: "同名", blocks: [DocumentBlock(text: .init(string: "第二篇"))])
+    let store = try WorkspaceStore(libraryAt: url)
+    try store.insert(first)
+    try store.insert(second)
+    try store.flush()
+    let firstURL = try requireURL(first.id, in: store)
+    let secondURL = try requireURL(second.id, in: store)
+    try expect(firstURL != secondURL, "New drafts with the same title are peers, not overwrites")
     let stale = try WorkspaceStore(libraryAt: url)
-    let editor = try requireSession(article.id, in: current)
-    editor.saveVersion(title: "新增版本，不改变正文修订号")
-    try current.flush()
-    try requireSession(article.id, in: stale).updateDocument { $0.title = "旧窗口" }
-    try expectFailure("Stale writer must not erase a new version") { try stale.flush() }
-    try expectFailure("Stale writer must not delete a newer entry") { try stale.delete(article.id) }
-    let intact = try requireSession(article.id, in: WorkspaceStore(libraryAt: url))
-    try expect(
-      intact.versions == editor.versions && intact.document == editor.document,
-      "CAS conflicts preserve the winning commit")
-  }
-
-  private static func unreadableLibraries(_ url: URL) throws {
-    let article = Article(
-      title: "已有稿件", blocks: [DocumentBlock(text: RichTextContent(string: "不要覆盖"))])
-    do {
-      let store = try WorkspaceStore(libraryAt: url)
-      try store.insert(article)
-      try store.flush()
-    }
-    try sql(url, "PRAGMA user_version = 2")
-    try expectFailure("Reject unsupported schema") { _ = try WorkspaceStore(libraryAt: url) }
-    try sql(url, "PRAGMA user_version = 1")
-    try expect(
-      try requireSession(article.id, in: WorkspaceStore(libraryAt: url)).document == article,
-      "Rejecting a newer library must not initialize over existing drafts")
-    try sql(url, "UPDATE blocks SET payload = X'F00D'")
-    let damaged = try Data(contentsOf: url)
-    try expectFailure("Bad payload must not present an empty writable store") {
-      _ = try WorkspaceStore(libraryAt: url)
-    }
-    try expect(
-      try Data(contentsOf: url) == damaged, "Decoder failure leaves existing evidence untouched")
-    let unrelated = url.deletingLastPathComponent().appendingPathComponent("unrelated.sqlite3")
-    try sql(unrelated, "CREATE TABLE existing (id INTEGER)")
-    let existing = try Data(contentsOf: unrelated)
-    try expectFailure("Reject unrelated SQLite schemas") {
-      _ = try WorkspaceStore(libraryAt: unrelated)
-    }
-    try expect(
-      try Data(contentsOf: unrelated) == existing,
-      "Do not initialize over another application's database")
-  }
-
-  private static func exportProtectsFiles(_ url: URL) throws {
-    let store = try WorkspaceStore(libraryAt: url)
-    let original = Article(title: "保留稿件", blocks: [DocumentBlock()])
-    try store.insert(original)
+    let session = try requireSession(first.id, in: store)
+    let version = session.saveVersion(title: "新增版本，正文未变")
     try store.flush()
-    let library = try SQLiteLibrary(at: url)
+    try requireSession(first.id, in: stale).updateDocument { $0.title = "过期窗口" }
+    try expectFailure("A stale writer must not erase a new version without a text change") {
+      try stale.flush()
+    }
+    try expectFailure("A stale writer must not delete a newer revision") {
+      try stale.delete(first.id)
+    }
+    let intact = try requireSession(first.id, in: WorkspaceStore(libraryAt: url))
     try expect(
-      library.location.resolvingSymlinksInPath() == url.resolvingSymlinksInPath(),
-      "Report the actual file used by SQLite")
-    let folder = url.deletingLastPathComponent()
-    let existing = folder.appendingPathComponent("existing-backup.sqlite3")
-    try library.export(to: existing)
-    let originalFile = try Data(contentsOf: url)
-    let existingFile = try Data(contentsOf: existing)
-    let hardLink = folder.appendingPathComponent("hardlink.sqlite3")
-    try FileManager.default.linkItem(at: url, to: hardLink)
-    let sourceLink = folder.appendingPathComponent("symlink.sqlite3")
-    try FileManager.default.createSymbolicLink(at: sourceLink, withDestinationURL: url)
-    let missing = folder.appendingPathComponent("missing-source.sqlite3")
-    let danglingLink = folder.appendingPathComponent("dangling-link.sqlite3")
-    try FileManager.default.createSymbolicLink(at: danglingLink, withDestinationURL: missing)
-    let blocked = folder.appendingPathComponent("blocked.sqlite3")
-    let orphan = URL(fileURLWithPath: blocked.path + "-wal")
-    try Data([1, 2, 3]).write(to: orphan)
-    for unsafe in [url, existing, hardLink, sourceLink, danglingLink, blocked, orphan] {
-      try expectFailure("Reject unsafe export destination: \(unsafe.lastPathComponent)") {
-        try library.export(to: unsafe)
-      }
-    }
-    let invalid = folder.appendingPathComponent("invalid-export.sqlite3")
-    try expectFailure("A missing source must not create an empty database") {
-      try SQLiteLibrary.export(from: missing, to: invalid)
-    }
-    try expectFailure("Unknown articles must not produce empty exports") {
-      try library.export(to: invalid, articleID: UUID())
+      intact.versions == [version] && intact.document == session.document,
+      "The winning write is intact")
+    let staleText = try WorkspaceStore(libraryAt: url)
+    try requireSession(second.id, in: staleText).updateDocument { $0.title = "本机还在编辑" }
+    let outside = "# Finder 标题\n\n外部新内容。\n"
+    try outside.write(to: secondURL, atomically: true, encoding: .utf8)
+    try expectFailure("An outside edit must survive pending autosave") {
+      try staleText.reloadFolder()
     }
     try expect(
-      try Data(contentsOf: url) == originalFile && Data(contentsOf: existing) == existingFile
-        && Data(contentsOf: hardLink) == originalFile
-        && Data(contentsOf: orphan) == Data([1, 2, 3]),
-      "A rejected export preserves existing files including the live database")
-    try sql(url, "UPDATE blocks SET payload = X'F00D'")
-    try expectFailure("A malformed record must fail backup validation") {
-      try library.export(to: invalid)
-    }
-    let wrongHistory = try SQLiteLibrary(at: folder.appendingPathComponent("wrong-history.sqlite3"))
-    let version = ArticleVersion(title: "另一篇稿件", document: Article(title: "另一篇稿件", blocks: []))
-    _ = try wrongHistory.save(
-      LibraryArticle(
-        document: original, pending: nil,
-        history: .init(versions: [version], rounds: [], examples: [])),
-      replacing: nil)
-    for scope in [nil, original.id] {
-      try expectFailure("History that Redraft cannot restore must fail backup validation") {
-        try wrongHistory.export(to: invalid, articleID: scope)
-      }
-    }
-    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      try String(contentsOf: secondURL, encoding: .utf8) == outside
+        && staleText.session(for: second.id)?.document.title == "本机还在编辑",
+      "An external conflict keeps both sources available")
+    try store.delete(first.id)
+    let trash = url.appendingPathComponent(".redraft/trash")
+    let folders = try FileManager.default.contentsOfDirectory(
+      at: trash, includingPropertiesForKeys: nil)
+    guard let entry = folders.first else { throw Failure("Missing recovery copy") }
+    let moved = entry.appendingPathComponent(firstURL.lastPathComponent)
     try expect(
-      !names.contains(missing.lastPathComponent) && !names.contains(invalid.lastPathComponent)
-        && !names.contains(where: { $0.hasPrefix(".redraft-export-") }),
-      "Failed backups publish no destination or private staging directory")
+      !FileManager.default.fileExists(atPath: firstURL.path)
+        && (try String(contentsOf: moved, encoding: .utf8)).contains("第一篇"),
+      "Deleting moves the actual source into recoverable storage")
+    try FileManager.default.moveItem(at: moved, to: firstURL)
+    try store.reloadFolder()
+    try expect(
+      store.session(for: first.id)?.versions == [version],
+      "Moving a trashed file back restores its history")
   }
 
-  private static func exportWithWriteAheadLog(_ url: URL) throws {
-    let image = DocumentBlock(image: ImageContent(data: Data(repeating: 0xA5, count: 1_100_000)))
-    let original = Article(title: "WAL", blocks: [DocumentBlock(), image])
-    do {
-      let store = try WorkspaceStore(libraryAt: url)
-      try store.insert(original)
-      try store.flush()
-    }
-    try withSQL(url) { db in
-      try sql(db, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
-      let live = try WorkspaceStore(libraryAt: url)
-      let session = try requireSession(original.id, in: live)
-      let checkpointed = try Data(contentsOf: url)
-      try session.updateDocument { $0.blocks[0].text.string = "只在 WAL 中的已提交正文。" }
-      try live.flush()
-      try expect(
-        try Data(contentsOf: url) == checkpointed,
-        "Arrange committed data that still lives in the WAL")
+  private static func unreadableFilesAndLinks(_ url: URL) throws {
+    let valid = url.appendingPathComponent("可读.md")
+    let invalid = url.appendingPathComponent("不可读.md")
+    let linked = url.appendingPathComponent("链接.md")
+    let nestedAssets = try subfolder("attachments", in: url)
+    try "正文。\n".write(to: valid, atomically: true, encoding: .utf8)
+    try "附件中的说明。\n".write(
+      to: nestedAssets.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try Data([255, 254, 255]).write(to: invalid)
+    try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: valid)
+    let store = try WorkspaceStore(libraryAt: url)
+    try expect(
+      store.sessions.count == 1 && store.persistenceNotice?.contains("不可读.md") == true,
+      "One non-UTF8 file is reported without blocking regular drafts or following symlinks")
+    let session = try onlySession(store)
+    try Data([255]).write(to: valid)
+    try store.reloadFolder()
+    try expect(
+      store.session(for: session.document.id) === session,
+      "A temporary read error retains the live draft")
+    try session.updateDocument { $0.title = "保留不可读源" }
+    try expectFailure("A malformed outside source must not be overwritten") { try store.flush() }
+    try expect(try Data(contentsOf: valid) == Data([255]), "The unreadable source is unchanged")
+  }
 
-      let backup = url.deletingLastPathComponent().appendingPathComponent("portable.sqlite3")
-      try SQLiteLibrary.export(from: url, to: backup)
-      let files = FileManager.default
-      try expect(
-        !files.fileExists(atPath: backup.path + "-wal")
-          && !files.fileExists(atPath: backup.path + "-shm"),
-        "Export publishes a portable SQLite file")
-      let moved = url.deletingLastPathComponent().appendingPathComponent("moved-backup.sqlite3")
-      try files.moveItem(at: backup, to: moved)
-      let reopened = try requireSession(original.id, in: WorkspaceStore(libraryAt: moved))
-      try expect(
-        reopened.document == session.document, "Online backup includes committed WAL pages")
+  private static func migration(_ folder: URL, from source: URL) throws {
+    struct OldHeader: Encodable {
+      let metadata: Article
+      let blockIDs: [UUID]
     }
+    let paragraph = DocumentBlock(text: .init(string: "从旧稿迁移。"))
+    let image = DocumentBlock(image: .init(data: Data([0, 1, 2, 3]), caption: "旧图"))
+    let table = DocumentBlock(table: .init(rows: [["栏一", "栏二"], ["1", "2"]]))
+    let old = Article(
+      title: "可带走的历史", blocks: [paragraph, image, table], marks: [paragraph.id: "批注"])
+    let version = ArticleVersion(title: "正式旧版", document: old)
+    let id = old.id.uuidString
+    var metadata = old
+    metadata.blocks = []
+    let encoder = JSONEncoder()
+    func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    let header = try hex(
+      encoder.encode(OldHeader(metadata: metadata, blockIDs: old.blocks.map(\.id))))
+    let history = try hex(encoder.encode(LibraryArticle.History(versions: [version])))
+    try sql(
+      source,
+      """
+      PRAGMA application_id=0x52444654; PRAGMA user_version=1;
+      CREATE TABLE articles (id TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, header BLOB NOT NULL);
+      CREATE TABLE blocks (article_id TEXT NOT NULL REFERENCES articles(id), id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY (article_id,id));
+      CREATE TABLE history (article_id TEXT PRIMARY KEY NOT NULL REFERENCES articles(id), payload BLOB NOT NULL);
+      INSERT INTO articles VALUES ('\(id)', '\(UUID())', X'\(header)');
+      INSERT INTO history VALUES ('\(id)', X'\(history)');
+      """)
+    for block in old.blocks {
+      let payload = try hex(encoder.encode(block))
+      try sql(source, "INSERT INTO blocks VALUES ('\(id)', '\(block.id)', X'\(payload)')")
+    }
+    let sourceBefore = try Data(contentsOf: source)
+    let store = try WorkspaceStore(libraryAt: folder)
+    try expect(
+      try store.importLegacyLibrary(at: source) == 1, "Legacy import produces the active Markdown")
+    let migrated = try requireSession(old.id, in: store)
+    let file = try requireURL(old.id, in: store)
+    try expect(
+      migrated.document == old && migrated.versions == [version]
+        && (try String(contentsOf: file, encoding: .utf8)).contains("| 栏一 | 栏二 |"),
+      "Migration retains IDs, versions, history and portable text, assets and tables")
+    try expect(
+      try store.importLegacyLibrary(at: source) == 0, "Repeating a completed migration is harmless")
+    try FileManager.default.removeItem(at: file)
+    try store.reloadFolder()
+    try expect(
+      try store.importLegacyLibrary(at: source) == 0,
+      "A deleted migrated draft is never recreated automatically")
+    try expect(
+      try Data(contentsOf: source) == sourceBefore && store.sessions.isEmpty,
+      "Migration leaves the source in place and respects later deletion")
+  }
+
+  private static func subfolder(_ name: String, in root: URL) throws -> URL {
+    let folder = root.appendingPathComponent(name, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    return folder
+  }
+
+  private static func onlySession(_ store: WorkspaceStore) throws -> ArticleSession {
+    guard store.sessions.count == 1, let first = store.sessions.first else {
+      throw Failure("Expected exactly one session")
+    }
+    return first
+  }
+
+  private static func requireURL(_ id: UUID, in store: WorkspaceStore) throws -> URL {
+    guard let url = store.articleLocation(for: id) else { throw Failure("No public Markdown path") }
+    return url
   }
 
   private struct SuggestionFixture: ReviewProviding {

@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-11-28",
-  "reviewedSourceHash": "d72682130eecc1edbf063b0aaa0cd61b3fced4f07d192c27c1a3690714622784",
+  "reviewedAt": "2026-11-29",
+  "reviewedSourceHash": "0c2eb86328eac871b905267b2590bfca5dd30e7f66df9a3d5a65fe150d96161e",
   "packageDependency": {
     "from": "App",
     "to": "RedraftCore",
@@ -13,7 +13,7 @@
       "subtitle": "RedraftApp",
       "layer": "app",
       "status": "implemented",
-      "summary": "SwiftUI 打开本机 SQLite 稿库，创建空稿和右侧 Redraft 助手，协调关窗及退出前的保存。",
+      "summary": "SwiftUI 打开作者选定的 Markdown 文件夹，协调编辑器保存、旧稿迁移与 Notion 队列。",
       "files": [
         "App/RedraftApp.swift",
         "App/Platform/LibraryWindowCloseGuard.swift",
@@ -24,8 +24,8 @@
         "LibraryLifecycle"
       ],
       "done": [
-        "启动即进入正文，旧稿可在文章库中找回",
-        "失焦写入已提交稿件，关闭窗口和退出先等编辑器确认正文并保存。打开失败时显示库路径和恢复提示",
+        "首次选择写作文件夹，重开时读取该目录，显示目录打开失败和重试",
+        "失焦写入已提交稿件，关闭窗口和退出先确认正文；切换前先保存当前文件夹",
         "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标"
       ],
       "next": [],
@@ -36,7 +36,7 @@
         },
         {
           "file": "App/RedraftApp.swift",
-          "needle": "WorkspaceStore(libraryAt: location.get())"
+          "needle": "WorkspaceStore(libraryAt: folder)"
         },
         {
           "file": "project.yml",
@@ -132,7 +132,9 @@
         "App/Models/WorkspaceContentSource.swift",
         "App/ViewModels/WorkspaceViewModel.swift",
         "Tests/WorkspaceStateTests.swift",
-        "App/Models/RewriteExamplePresentation.swift"
+        "App/Models/RewriteExamplePresentation.swift",
+        "App/Workspace/NotionSettingsView.swift",
+        "App/Workspace/WorkspaceSheetView.swift"
       ],
       "symbols": [
         "WorkspaceViewModel",
@@ -144,10 +146,11 @@
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
         "文章库在宽窗内嵌，窄窗使用抽屉，切换稿件后回到正文",
-        "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及查看本次最近导出的文件",
+        "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及定位当前 Markdown 文件",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
-        "按段检查并隔离过期建议，采用时核对当前原文"
+        "按段检查并隔离过期建议，采用时核对当前原文",
+        "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面"
       ],
       "next": [
         "按主题整理稿件并关联同一系列的文章"
@@ -237,7 +240,10 @@
         "Packages/RedraftCore/Sources/RedraftCore/BlockNoteInline.swift",
         "Packages/RedraftCore/Sources/RedraftCore/BlockNoteTable.swift",
         "Packages/RedraftCore/Sources/RedraftCore/BlockNoteJSON.swift",
-        "Packages/RedraftCore/Tests/RedraftCoreTests/BlockNoteDocumentTests.swift"
+        "Packages/RedraftCore/Tests/RedraftCoreTests/BlockNoteDocumentTests.swift",
+        "Packages/RedraftCore/Sources/RedraftCore/MarkdownDocumentCodec.swift",
+        "Packages/RedraftCore/Sources/RedraftCore/MarkdownDocumentReader.swift",
+        "Packages/RedraftCore/Tests/RedraftCoreTests/MarkdownDocumentCodecTests.swift"
       ],
       "symbols": [
         "Article",
@@ -254,7 +260,8 @@
         "显式记录段落语义和文字样式，Core不依赖AppKit",
         "修改定位包含块ID，UTF-16范围明确相对于块内文本",
         "校验文档身份、内容范围与表格行列身份；值语义隔离快照",
-        "在旧 Core 图文表与 BlockNote JSON 之间转换，保留可识别的块与单元格身份，拒绝不受支持的结构"
+        "在旧 Core 图文表与 BlockNote JSON 之间转换，保留可识别的块与单元格身份，拒绝不受支持的结构",
+        "Markdown 与 Core 文档转换支持常见文字、图文表和嵌套列表，保留无法直接编辑的标记原文"
       ],
       "next": [
         "跨版本逐句定位与差异"
@@ -359,7 +366,7 @@
       "subtitle": "ArticleStorage",
       "layer": "core",
       "status": "interface",
-      "summary": "保留 Core 的通用文章归档协议，约定一份快照及其 Markdown。当前 SQLite 稿库直接持久化会话的结构化数据。",
+      "summary": "保留 Core 的通用文章归档协议。实际文件夹读写通过 Markdown 与 Redraft 附加状态完成。",
       "files": [
         "Packages/RedraftCore/Sources/RedraftCore/ArticleStorage.swift"
       ],
@@ -429,49 +436,86 @@
     {
       "id": "library",
       "title": "本地文章库",
-      "subtitle": "本机 SQLite · 独立副本 · Markdown",
+      "subtitle": "Markdown 文件 · 相对附件 · 旧稿迁移",
       "layer": "adapters",
       "status": "implemented",
-      "summary": "SQLite 在本机按文章事务保存正文、图表和审阅历史。普通编辑只重写变更块，可导出单稿或整库的独立 SQLite，以及带附件的 Markdown。",
+      "summary": "打开作者选择的文件夹，以 Markdown 文件为正文。保留可重开的附件、改稿历史和批注，检查外部改动。",
       "files": [
-        "App/Models/SQLiteLibrary.swift",
+        "App/Models/MarkdownFolderLibrary.swift",
+        "App/Models/LibraryArticle.swift",
+        "App/Models/LegacyLibraryReader.swift",
         "App/Models/WorkspaceStore.swift",
-        "App/Platform/SQLiteExportPanel.swift",
         "App/Editor/MarkdownExport.swift",
         "Tests/LibraryPersistenceTests.swift"
       ],
       "symbols": [
-        "SQLiteLibrary",
+        "MarkdownFolderLibrary",
         "LibraryArticle",
-        "WorkspaceStore",
-        "MarkdownExport"
+        "LegacyLibraryReader",
+        "WorkspaceStore"
       ],
       "done": [
-        "空稿动笔后自动收录，退出重开能恢复版本、批注取舍及范例",
-        "事务失败保留上一版，更改仍可重试；过期写入与删除会检查提交身份",
-        "损坏或不认识的库显示错误。SQLite 导出先校验，成功后生成独立的新文件，同名文件予以保留",
-        "备份可在独立工作库恢复，导出目录可由作者选择，包括 iCloud 云盘"
+        "读取文件夹中的 Markdown，动笔后写入新文件，支持 Finder 定位和重载",
+        "附件先写入，通过同目录暂存发布正文与附加状态，校验外部文件改动",
+        "历史与批注附加状态在原文件夹中可恢复，移出的稿件保存在本地回收目录",
+        "旧版 SQLite 仅用于只读迁移，同一旧稿的迁移可以重试"
       ],
       "next": [],
       "evidence": [
         {
-          "file": "App/Models/SQLiteLibrary.swift",
+          "file": "App/Models/MarkdownFolderLibrary.swift",
           "needle": "func save(_ article: LibraryArticle"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",
-          "needle": "func flush() throws"
+          "needle": "func reloadFolder() throws"
         },
         {
-          "file": "App/Models/SQLiteLibrary.swift",
-          "needle": "func export(to destination: URL"
-        },
-        {
-          "file": "App/Editor/MarkdownExport.swift",
-          "needle": "func write(_ markdown:"
+          "file": "App/Models/LegacyLibraryReader.swift",
+          "needle": "SQLITE_OPEN_READONLY"
         }
       ],
-      "definition": "维护本机文章库的完整性，提供恢复、保存、删除与可携带附件的导出。"
+      "definition": "加载、保存和保护作者选定文件夹中的稿件。"
+    },
+    {
+      "id": "notion",
+      "title": "Notion 归档",
+      "subtitle": "官方 REST API · macOS 钥匙串",
+      "layer": "adapters",
+      "status": "implemented",
+      "summary": "本机保存后将稿件快照加入持久队列，包括图片与表格，保存成功返回页面链接。",
+      "files": [
+        "App/Notion/NotionClient.swift",
+        "App/Notion/NotionArticleContent.swift",
+        "App/Notion/NotionCredentials.swift",
+        "App/Notion/NotionPublishingQueue.swift",
+        "App/Workspace/NotionSettingsView.swift",
+        "Tests/NotionPublishingTests.swift"
+      ],
+      "symbols": [
+        "NotionPublishingQueue",
+        "NotionClient",
+        "NotionKeychain"
+      ],
+      "done": [
+        "授权指定目标，凭证存于钥匙串",
+        "按版本去重，离线保留队列，分辨已确认与未能确认的写入",
+        "上传本机图片和表格并记录 Notion 页面链接"
+      ],
+      "next": [
+        "已授权账户的真实发送验收"
+      ],
+      "evidence": [
+        {
+          "file": "App/Notion/NotionPublishingQueue.swift",
+          "needle": "func enqueue(_ article: Article"
+        },
+        {
+          "file": "App/Notion/NotionClient.swift",
+          "needle": "func upload(_ attachment: NotionAttachment"
+        }
+      ],
+      "definition": "把作者主动标记写完的版本送到选定 Notion 目标。"
     }
   ],
   "edges": [
@@ -591,10 +635,10 @@
       "from": "library",
       "to": "document",
       "kind": "actual",
-      "label": "持久化结构化内容块",
+      "label": "按 Markdown 读取与序列化文档",
       "evidence": {
-        "file": "App/Models/SQLiteLibrary.swift",
-        "needle": "decoder.decode(DocumentBlock.self"
+        "file": "App/Models/MarkdownFolderLibrary.swift",
+        "needle": "MarkdownDocumentCodec.decode("
       }
     },
     {
@@ -605,6 +649,26 @@
       "evidence": {
         "file": "App/Editor/BlockNoteEditor.swift",
         "needle": "let next = try BlockNoteDocument.decode("
+      }
+    },
+    {
+      "from": "workspace",
+      "to": "notion",
+      "kind": "actual",
+      "label": "保存后归档当前稿",
+      "evidence": {
+        "file": "App/ViewModels/WorkspaceViewModel.swift",
+        "needle": "try publishingQueue.enqueue("
+      }
+    },
+    {
+      "from": "notion",
+      "to": "document",
+      "kind": "actual",
+      "label": "读取稿件快照",
+      "evidence": {
+        "file": "App/Notion/NotionArticleContent.swift",
+        "needle": "init(article: Article, title: String)"
       }
     }
   ]

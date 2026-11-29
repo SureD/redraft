@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: architecture build core-build lint monitor project run test test-ui test-editor test-library snapshots web-editor test-resources
+.PHONY: architecture build core-build lint monitor project run test test-ui test-editor test-library test-notion snapshots web-editor test-resources
 
 WebEditor/node_modules/.redraft-installed: WebEditor/package-lock.json WebEditor/package.json
 	npm --prefix WebEditor ci --ignore-scripts --no-audit --no-fund
@@ -63,6 +63,12 @@ test-library: core-build
 	swiftc $(UI_TEST_FLAGS) $(UI_SOURCES) $(CORE_OBJECTS) \
 		Tests/LibraryPersistenceTests.swift -o .build/ui-tests/LibraryPersistenceTests
 	.build/ui-tests/LibraryPersistenceTests
+
+test-notion: core-build
+	mkdir -p .build/ui-tests
+	swiftc $(UI_TEST_FLAGS) $(UI_SOURCES) $(CORE_OBJECTS) \
+		Tests/NotionPublishingTests.swift -o .build/ui-tests/NotionPublishingTests
+	.build/ui-tests/NotionPublishingTests
 
 lint:
 	xcrun swift-format lint --strict --recursive App Packages/RedraftCore/Package.swift \

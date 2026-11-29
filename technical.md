@@ -2,15 +2,15 @@
 
 本文记录实现方案、模块职责与验证结果。[产品规划](design.md)描述面向作者的特性和交互。
 
-## 正文、稿库与 Agent 的边界（2026-11-28）
+## Markdown 稿件文件夹与 Notion（2026-11-29）
 
 保留 SwiftUI 窗口，把整篇正文（含表格和图片）交给一个加载本地资源的 `WKWebView`。`WebEditor/` 只使用 BlockNote 的常规包；选区、组字、块菜单和撤销归同一个编辑器。JS 在组字确认后发布结构化块，Swift 以文章和基准版本经 `ArticleSession` 提交；普通输入、标题和批注范围变化不重挂编辑页。换稿或从外部采用新正文时才载入新的编辑状态。图片字节不随每次按键重复传输，页内只持有本地资源标识。
 
-Core 保留文字、图片、表格及既有 UUID，也保存块编辑器独有的结构。SQLite 是本机文章库；网页缓存不是稿件来源。Markdown 与附件只在显式导出时写到作者选择的目录。表格无行列 ID 的结构性变更以不误挂旧批注为先，不能把位置相同当作对象相同。
+作者选择稿件文件夹。每篇正文保存为可独立打开的 Markdown，图片采用相对路径。Core 管理内存结构和文档身份，`.redraft` 收纳编辑器附加结构、历史与批注。外部 Markdown 改动以文件为准，保存前核对磁盘已有内容，防止覆盖来自另一编辑器的修改。旧版数据库连接只用于读取和迁移，旧库原件保留。
 
-写入按篇提交，结构化正文和图片数据、版本与批注取舍随事务恢复。普通输入约每 400 毫秒写盘一次。立即保存、SQLite 导出、正常关闭窗口与退出先确认 WebKit 中的正文已送达原生会话，再写入数据库。候选文字还在组字或图片还在导入时，工作区提示作者等操作完成后重试。系统强制终止时，恢复点为最后已提交的事务。
+普通输入约每 400 毫秒写盘一次。立即保存、归档到 Notion、正常关闭窗口与退出先确认 WebKit 中的正文已送达原生会话。正在组字或导入图片时，工作区提示作者等操作结束后重试。系统强制终止时，恢复点为最近一次已完成的本地保存。
 
-整库导出用 SQLite 在线备份复制已提交内容，单篇导出沿用同一数据库结构并保留关联记录。后台连接在目标目录暂存，核对 SQLite 和稿件结构后将单文件原子发布。同名目标保留。活跃库的写入连接使用 `synchronous=EXTRA` 和 `fullfsync=ON`。作者可将已导出的副本交给 iCloud 云盘同步。[SQLite 在线备份](https://www.sqlite.org/backup.html) · [SQLite 同步策略](https://www.sqlite.org/pragma.html#pragma_synchronous)
+作者点「写完」后，发送队列记录当时的稿件版本和目标页。凭证由 macOS 钥匙串保存，队列随作者的文件夹恢复。Notion 接收可编辑的页面正文，并上传引用的本机图片。发送完成后记录远端页面链接，后续提交可复用已确认的结果。 [Notion 创建页面](https://developers.notion.com/reference/post-page.md) · [图片上传](https://developers.notion.com/guides/data-apis/uploading-small-files)
 
 「复制摘录给 Agent」只输出当前块或块内选区、文章 ID、块 ID、基准版本和批注要求；无网络发送或后台任务。按段提交资料、核对过期建议和接入作者所选工具仍是后续工作，而不是由编辑器依赖代办。
 
@@ -75,10 +75,10 @@ Redraft 发起写作 Agent 的建立流程，并生成初始化 Prompt。作者�
 | 用途 | 选择 | 理由与取舍 |
 | --- | --- | --- |
 | macOS 客户端 | Swift、SwiftUI、AppKit，部署目标 macOS 26 | 原生文章库和批注面板与内嵌正文共用一个窗口。 |
-| 文本编辑与显示 | BlockNote / React、本地 WebKit | 图、文、表位于同一份编辑器文档，语义投影连接批注，不把 Markdown 当数据库。 |
+| 文本编辑与显示 | BlockNote / React、本地 WebKit | 图、文、表在同一份编辑器文档，语义投影与批注衔接。 |
 | 正文、富文本与历史 | 当前是 Core 值快照；早期 LoroDoc 方案尚未替代当前文档所有者 | LoroText 表示正文与富文本标记，Cursor 定位段落边界，forkAt 读取历史版本。Swift 绑定仍标为实验性，相关类型封装在文档模块内。采用完整快照以保留早期草稿。[Swift 绑定](https://github.com/loro-dev/loro-swift) · [快照格式](https://loro.dev/docs/tutorial/encoding) |
 | 文本对比 | 现有 `TextDiffing` 接口，具体实现待开发 | 设计方案使用 NaturalLanguage 分词和 Swift 标准库比较段落中的句词与标点。[Apple 分词接口](https://developer.apple.com/documentation/naturallanguage/nltokenizer) |
-| 本地保存与导出 | 系统 SQLite、含结构和身份的快照、UTF-8 Markdown 及附件 | 草稿归本机文章库，导出的 Markdown 不承诺保留格式、块身份或审阅历史。 |
+| 本地保存与归档 | UTF-8 Markdown、相对路径附件、Redraft 附加状态、Notion API | 作者掌握本机稿件文件夹，主动标记写完后归档到 Notion。 |
 | AI 润色与 Agent 接入 | `FoundationModels` 设备端润色、`ReviewProviding` 整轮演示。计划在用户选定的工具中初始化专用写作会话，通过 CLI 或 MCP 与 Redraft 协作 | 润色在设备上检查基础行文。外部 Agent 用于深入读稿与查证。 |
 | 工程组织 | XcodeGen 生成 macOS 工程，SwiftPM 管理本地核心包，npm 锁定 BlockNote 和前端依赖 | `make build` 先生成离线资源，再把它们复制进 App。核心逻辑可以独立测试，编辑器交互在 WebKit 和浏览器中验证。[XcodeGen](https://github.com/yonaskolb/XcodeGen) |
 
@@ -93,11 +93,12 @@ macOS 应用负责界面和外部服务，依赖本地 Swift 包 RedraftCore。�
 | RedraftCore | 文档与版本 | 保存块及表格的身份、语义富文本和版本快照，转换编辑页的块树。 | Foundation |
 | RedraftCore | 文本对比（Diff） | 定义两稿间的有序差异片段，具体比较器待实现。 | Swift 标准库 |
 | macOS 应用 | AI 润色与批注接入 | 本机模型或基础规则检查正文。`ReviewProviding` 支持整轮演示。作者可以把当前摘录复制到自己的会话。 | `FoundationModels`、`ReviewProviding`、系统剪贴板 |
-| macOS 应用 | 本地文章库 | `WorkspaceStore` 汇集会话变更，SQLite 按文章事务保存正文、版本与取舍。Markdown 可随附件单独导出。 | 系统 SQLite、Foundation、Core 文档和历史类型 |
+| macOS 应用 | 本地文章库 | `WorkspaceStore` 汇集会话变更，按篇写入普通 Markdown、附件和 Redraft 附加状态。 | Foundation、Core 文档和历史类型 |
+| macOS 应用 | Notion 归档 | 从稿件快照发送可编辑的 Notion 页面，保存队列与确认结果。 | Notion API、macOS 钥匙串、Core 文档 |
 
 ## 现有验证与适用边界
 
-早期 macOS 小样用 loro-swift 1.17.1 验证过中文与 emoji 混排的下标换算、富文本标记、历史读取与快照重载。当前应用用 BlockNote 管理编辑撤销，用 Core 与 SQLite 恢复稿件和批注。自动测试覆盖浏览器组字及 WebKit 版本冲突，系统拼音候选窗的手动操作仍待实机核验。
+早期 macOS 小样用 loro-swift 1.17.1 验证过中文和 emoji 的下标换算、富文本标记、历史读取和快照重载。当前应用用 BlockNote 管理编辑撤销，用 Markdown 文件夹和 Core 恢复稿件和批注。自动测试覆盖浏览器组字及 WebKit 版本冲突，系统拼音候选窗的手动操作仍待实机核验。
 
 ## 早期工程骨架
 

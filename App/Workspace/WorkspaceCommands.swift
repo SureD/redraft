@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceCommands: Commands {
   @ObservedObject var model: WorkspaceViewModel
+  let chooseFolder: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .newItem) {
@@ -11,12 +12,15 @@ struct WorkspaceCommands: Commands {
       CommandGroup(after: .saveItem) {
         Button("立即保存", action: model.saveWriting).keyboardShortcut("s", modifiers: .command)
         Divider()
-        Button("导出当前稿为 SQLite…") { model.exportSQLite(currentOnly: true) }
-          .disabled(!model.canExportCurrentArticle || model.isExportingLibrary)
-        Button("导出整库为 SQLite…") { model.exportSQLite(currentOnly: false) }
-          .disabled(model.isExportingLibrary)
+        Button("写完并保存到 Notion", action: model.finishWriting)
+          .disabled(
+            !model.canFinishWriting || model.isPublishingToNotion || model.state.sheet != nil)
+        Button("Notion 设置…") { model.showSheet(.notionSettings) }
         Divider()
-        Button("文章存储…") { model.showSheet(.libraryStorage) }
+        Button("打开稿件文件夹…", action: chooseFolder)
+          .disabled(model.state.sheet != nil)
+        Button("重新读取稿件文件夹") { model.reloadFolder() }
+        Button("稿件文件夹…") { model.showSheet(.libraryStorage) }
       }
     }
     CommandGroup(replacing: .appInfo) {

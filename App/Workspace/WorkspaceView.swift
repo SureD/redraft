@@ -129,6 +129,9 @@ struct WorkspaceView: View {
       if let status = model.currentSaveStatus {
         saveStatusButton(status)
       }
+      if model.canFinishWriting || model.isFinishingWriting {
+        notionButton
+      }
       if model.currentArticle != nil && model.state.section == .articles {
         ToolbarIcon(
           title: proofreadingVisible ? "收起 Redraft 助手" : "展开 Redraft 助手",
@@ -166,8 +169,24 @@ struct WorkspaceView: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(failure ?? "查看文章保存的位置和 SQLite 导出记录")
+    .help(failure ?? "查看 Markdown 文件在 Finder 中的位置")
     .accessibilityHint("打开文章存储信息")
+  }
+
+  private var notionButton: some View {
+    let label: (text: String, symbol: String, help: String) =
+      switch model.notionStatus {
+      case .queued: ("等待发送", "clock", "已保存到本机，等待发送到 Notion")
+      case .sending: ("正在发送", "arrow.up.circle", "正在保存到 Notion")
+      case .waiting(let message): ("等待重试", "clock", message)
+      case .needsAttention(let message): ("查看发送状态", "exclamationmark.circle", message)
+      case .published: ("在 Notion 打开", "arrow.up.right.square", "打开已保存的 Notion 页面")
+      case nil: ("写完", "paperplane", "将当前稿件保存到 Notion")
+      }
+    return ToolbarIcon(title: label.help, symbol: label.symbol, text: label.text) {
+      model.finishWriting()
+    }
+    .disabled(model.isFinishingWriting || model.isPublishingToNotion)
   }
 
   private var moreMenu: some View {
@@ -187,18 +206,14 @@ struct WorkspaceView: View {
         Button("复制摘录给 Agent", action: model.copyExcerptForAgent)
           .disabled(model.agentExcerpt == nil)
         Button("导出 Markdown 和附件…") { model.exportMarkdown.send() }
-        if model.libraryLocation != nil {
-          Button("导出当前稿为 SQLite…") { model.exportSQLite(currentOnly: true) }
-            .disabled(!model.canExportCurrentArticle || model.isExportingLibrary)
-        }
         Divider()
       }
       if model.libraryLocation != nil {
-        Button(model.isExportingLibrary ? "正在导出 SQLite…" : "导出整库为 SQLite…") {
-          model.exportSQLite(currentOnly: false)
-        }
-        .disabled(model.isExportingLibrary)
-        Button("文章存储…") { model.showSheet(.libraryStorage) }
+        Button("稿件文件夹…") { model.showSheet(.libraryStorage) }
+        Button("在 Finder 中显示当前稿", action: model.revealArticle)
+          .disabled(model.articleLocation == nil)
+        Button("重新读取稿件文件夹") { model.reloadFolder() }
+        Button("Notion 设置…") { model.showSheet(.notionSettings) }
         Divider()
       }
       Button("字数统计") { model.showSheet(.statistics) }.disabled(model.currentArticle == nil)

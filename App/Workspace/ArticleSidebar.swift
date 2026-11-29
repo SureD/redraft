@@ -164,7 +164,7 @@ struct ArticleSidebar: View {
         model.selectArticle(article.id)
         dismissDrawer()
       }
-      Button("删除文章…", role: .destructive) { confirmDelete(article) }
+      Button("移到回收文件夹…", role: .destructive) { confirmDelete(article) }
     }
   }
 
@@ -186,10 +186,10 @@ struct ArticleSidebar: View {
   private func confirmDelete(_ article: ArticleViewState) {
     guard let window = NSApp.keyWindow else { return }
     let alert = NSAlert()
-    alert.messageText = "删除“\(article.displayTitle)”？"
-    alert.informativeText = "这篇文章及其改稿历史会从本地文章库中删除。"
+    alert.messageText = "移出“\(article.displayTitle)”？"
+    alert.informativeText = "稿件将移到写作文件夹中的 .redraft/trash。"
     alert.addButton(withTitle: "取消")
-    alert.addButton(withTitle: "删除")
+    alert.addButton(withTitle: "移出")
     alert.beginSheetModal(for: window) { response in
       if response == .alertSecondButtonReturn { model.deleteArticle(article.id) }
     }

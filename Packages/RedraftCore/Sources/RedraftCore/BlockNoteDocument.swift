@@ -106,6 +106,12 @@ struct BlockNoteMetadata: Equatable, Codable, Sendable {
   var props: BlockNoteProps = [:]
   var inline: BlockNoteInline?
   var table: BlockNoteTableFormat?
+  // Markdown constructs outside the editor schema remain editable source text.
+  var markdownLiteral: MarkdownLiteral?
+}
+
+enum MarkdownLiteral: String, Codable, Sendable {
+  case block, frontMatter
 }
 
 private let columnWidth = 692.0  // reference CSS pixels for the legacy relative image width
@@ -239,6 +245,9 @@ private struct BlockNoteForm: Equatable {
       return original
     }
     var meta = BlockNoteMetadata(parent: parent)
+    if type == .paragraph, original?.blockNote?.variant == nil {
+      meta.markdownLiteral = original?.blockNote?.markdownLiteral
+    }
     var block: DocumentBlock
     switch body {
     case .inline(let inline):

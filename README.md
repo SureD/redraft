@@ -4,9 +4,9 @@ Redraft 是一款原生 macOS 伴随式写作编辑器。左边写正文，右�
 
 ## 运行 Swift 原型
 
-运行 `make run`，在空稿正文直接输入，不必填标题或先建分类。用 `/` 插入标题、清单、图片和表格，选中文字再排版。草稿自动保存到本机文章库；退出重开，用 `⌃⌘S` 打开文章库，输入正文中的一句话即可找回。未命名文章用首行文字显示在列表里。未动笔的启动空稿不会写入数据库。
+运行 `make run`，首次打开时选择 Documents 下的写作文件夹，也可选其他位置。已有 Markdown 会出现在文章库。用 `⌘N` 新建稿件，用 `/` 插入标题、清单、图片和表格，选中文字再排版。未命名稿件用正文首行在列表里显示，动笔后才生成文件。用 `⌃⌘S` 打开文章库，可按标题或正文搜索。
 
-整篇正文由[开源 BlockNote](https://github.com/TypeCellOS/BlockNote) 编辑；窗口、文章库、批注和改稿历史仍是原生 Mac 客户端。编辑器和样式随 App 发布，不需要 Node 运行时、CDN 或本地服务器。插图只从本地导入。在「更多 → 导出 Markdown 和附件…」里选择目录，可同时带走正文及图片；Markdown 是交换格式，不用来恢复批注与历史。
+正文由随 App 发布的开源 BlockNote 编辑，窗口、稿件列表、批注和改稿历史使用原生 Mac 界面。用「更多 → 导出 Markdown 和附件…」可另外保存当前稿的副本。 [BlockNote 源码](https://github.com/TypeCellOS/BlockNote)
 
 启动时右侧直接打开「Redraft 助手」。写下几句，停笔片刻就会开始检查。看到想要的改法，点「应用到正文」立即替换相应文字，按 `⌘Z` 可撤销。在支持并启用了 Apple Intelligence 的 Mac 上使用系统本机模型，其他情况下显示「本机基础检查」。仍可在「更多」中复制选区给自己的 Agent，或查看已有的待处理批注。
 
@@ -14,21 +14,26 @@ Redraft 是一款原生 macOS 伴随式写作编辑器。左边写正文，右�
 - `WorkspaceStore` 持有文章会话集合和改写范例；`WorkspaceViewModel` 观察 Store，计算只读 `ArticleViewState`、筛选结果与统计。`WorkspaceState` 只保存当前窗口的选择、搜索、侧栏与弹窗草稿，不再复制正文。
 - `BlockNoteDocument` 在编辑页结构与带 ID 的 Core 文档之间转换。正文、附件和批注决策由文章会话负责；只有明确选择的新稿或外部正文更新才会重建编辑页。
 - 生产启动不填充示例稿。演示文章、插画和改稿规则在 `App/Preview` 中供注入与测试。
-- 外部 Agent 会话接入、后台查证和自动归类属于后续工作。文章库默认收起；宽窗在左侧显示，窄窗打开抽屉，点选稿件后回到正文。Redraft 助手默认展开，跟随系统深浅色。
+- 外部 Agent 会话接入、后台查证和自动归类属于后续工作。文章库在宽窗左侧显示，窄窗打开抽屉。Redraft 助手跟随系统深浅色。
 
 [开发流程](devflow.md)
 
-## 写作保存、备份与恢复
+## 稿件文件夹
 
-- **本地稿库。** 默认文件是 `~/Library/Application Support/Redraft/Library.sqlite3`。正文、格式、图片原始数据、表格、批注、版本和改写范例随稿件保存在数据库中。开始写作后，即使连续输入也会定期自动保存。按 `⌘S` 可立即保存，工具栏会显示当前稿是否已经写入本机。点保存状态或选择「文件 → 文章存储…」可复制实际路径并在 Finder 中定位。指定 `REDRAFT_LIBRARY_PATH` 时，这里显示本次使用的绝对路径。
-- **带走 SQLite。** 选择「文件 → 导出当前稿为 SQLite…」或「文件 → 导出整库为 SQLite…」，选择目录和新文件名。每次导出生成一个可以独立打开的 `.sqlite3` 文件，包含所选范围内的正文、附件和历史。每个导出文件都会经过校验，同名文件会保留。「文章存储」显示本次运行最近一次成功导出的完整路径。
-- **备份到 iCloud 云盘。** 已在 macOS 启用 iCloud 云盘时，可直接在导出对话框选择其中的文件夹。系统负责同步导出的文件，本机稿库继续保存在原来的位置。可在另一台设备的 iCloud 云盘中确认副本已出现。[Apple 的 iCloud 云盘设置说明](https://support.apple.com/en-us/118443)
-- **打开并核对备份。** 先将导出的文件复制到电脑上的一个独立位置，再从仓库根目录使用以下命令启动独立的 Redraft 实例。路径中可包含空格。启动后按 `⌃⌘S`，从文章库打开备份中的稿件。要继续在恢复的库中写作，可把副本放在长期使用的本机文件夹，并保留原始导出文件。
+- **读取与写入。** 每篇正文是 UTF-8 Markdown，图片在同一稿件文件夹树里并通过相对路径引用。点工具栏的保存状态可以查看文件路径或在 Finder 中定位，`⌘S` 立即保存。用「文件 → 打开稿件文件夹…」切换目录，或用「更多 → 重新读取稿件文件夹」载入从其他编辑器写入的内容。
+- **带走文件和历史。** 复制稿件及图片即可在其他工具中读稿。要保留改稿历史、批注和发送记录，请连同隐藏的 `.redraft` 搬移整个文件夹。单独改名或移动一个 `.md` 时，Redraft 会按新路径读入，历史仍保留在旧路径对应的附加记录中。原先版本的本机稿件会只读迁入选定文件夹，原始数据保留在原处。
+- **隔离调试。** 在仓库根目录用 `REDRAFT_DOCUMENTS_PATH` 指定一个已存在的绝对目录。使用此参数时，只在同时显式指定原库路径 `REDRAFT_LIBRARY_PATH` 的情况下尝试迁移旧稿。
 
 ```sh
-open -n --env 'REDRAFT_LIBRARY_PATH=/绝对路径/恢复副本.sqlite3' \
+open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
   .build/Build/Products/Debug/Redraft.app
 ```
+
+## 保存到 Notion
+
+在 Notion 建立内部集成，并在目标页面的「添加连接」里授予访问。然后在 Redraft 的「更多 → Notion 设置…」填入该页面链接和内部集成令牌。令牌存在 macOS 钥匙串。点击「写完」后，当前稿先写入本机，再送往这个目标页面。成功后可在 Redraft 直接打开生成的页面。Notion 的授权规则见 [内部集成设置](https://developers.notion.com/guides/authorization/overview#internal-connection-auth-flow-set-up)。
+
+待发送的稿件可以在重开应用后继续。连接问题会显示发送状态，反复提交同一版会复用成功记录。如果 Notion 没有确认页面是否成功创建，Redraft 会要求核对，避免重复创建。
 
 ## 数据与状态入口
 
@@ -40,7 +45,8 @@ open -n --env 'REDRAFT_LIBRARY_PATH=/绝对路径/恢复副本.sqlite3' \
 | `Packages/RedraftCore/Sources/RedraftCore/ArticleSession.swift` | 一篇文章的唯一文档修改入口和会话生命周期 |
 | `WebEditor/src/editor.tsx` 与 `App/Editor/BlockNoteEditor.swift` | 整篇编辑器、组字与原生提交 |
 | `Packages/RedraftCore/Sources/RedraftCore/BlockNoteDocument.swift` | 块树与现有文字、图片、表格及其身份之间的转换 |
-| `App/Models/WorkspaceStore.swift` 与 `App/Models/SQLiteLibrary.swift` | 文章会话及改写范例的所有者，本机事务保存与恢复 |
+| `App/Models/WorkspaceStore.swift` 与 `App/Models/MarkdownFolderLibrary.swift` | 文章会话及改写范例的所有者，加载和保存 Markdown 文件夹 |
+| `App/Notion/` | 目标页授权、Notion 归档和本机发送队列 |
 | `App/Models/WorkspaceState.swift` | 窗口交互状态，不存文章正文 |
 | `App/Models/ProofreadingSession.swift` 与 `App/Review/ProofreadingProvider.swift` | 后台检查当前段落，过滤已过期的建议，调用本机模型或基础规则 |
 | `App/Models/ArticleViewState.swift` | 从会话产生的只读界面投影 |
@@ -65,7 +71,8 @@ open -n --env 'REDRAFT_LIBRARY_PATH=/绝对路径/恢复副本.sqlite3' \
 | `make test-ui` | 验证注入数据、共享会话、过期润色建议的隔离、批注阅读与成稿 |
 | `make test-editor` | 在真实 WKWebView 中验证首焦点、编辑、组字、润色应用与撤销、图表和 Markdown 导出 |
 | `npm --prefix WebEditor test` | 对打包资源运行浏览器交互测试，需要先 `make web-editor`，以及本机安装的 Chrome 或环境变量 `REDRAFT_CHROME` 指定的 Chromium |
-| `make test-library` | 在临时 SQLite 库中验证保存、关闭重开、SQLite 导出和错误处理 |
+| `make test-library` | 在临时稿件文件夹验证文件保存、关闭重开及旧稿迁移 |
+| `make test-notion` | 通过模拟服务验证发送、重试和去重 |
 | `make snapshots` | 渲染真实原生视图，输出写作、文章库和批注的深浅色与窄窗截图到 `.build/ui-snapshots` |
 | `make lint` | 按随 Xcode 提供的 swift-format 默认规范检查全部 Swift 源码 |
 
