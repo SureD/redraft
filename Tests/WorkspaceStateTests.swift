@@ -38,7 +38,6 @@ struct WorkspaceStateTests {
           })),
       reviewProvider: NoReviewProvider(), proofreadingProvider: DelayedProofreader(),
       proofreadingDelay: .milliseconds(5))
-    try expect(model.state.proofreadingVisible, "The live proofreading pane starts open")
     try await awaitProofreading("Old draft never started reading", model, status: .checking)
     model.selectArticle(fresh.id)
     try expect(
@@ -139,9 +138,8 @@ struct WorkspaceStateTests {
         && model.state.selectedBlockID == model.currentArticle?.blocks.first?.id,
       "A new article must start in its empty body and use a fallback name only for display")
     try expect(
-      !model.state.inspectorVisible && !model.state.sidebarVisible
-        && !model.canRequestAnnotations,
-      "Blank writing must have no open panels, formatting row, or annotation request")
+      !model.state.inspectorVisible && model.state.sidebarVisible && !model.canRequestAnnotations,
+      "Starting a blank draft preserves the visible document list and closes review")
     model.state.articleQuery = "未命名"
     try expect(
       !model.filteredArticles.contains { $0.id == created }, "Blank paper stays out of the library")

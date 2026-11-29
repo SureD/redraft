@@ -27,6 +27,16 @@ enum PaperTheme {
   }
 }
 
+enum WorkspaceLayout {
+  static let toolbarHeight: CGFloat = 48
+  static let toolbarInset: CGFloat = 12
+  static let documentListWidth: CGFloat = 220
+
+  static var toolbarDivider: some View {
+    Rectangle().fill(PaperTheme.separator).frame(height: 1)
+  }
+}
+
 struct WindowAppearance: NSViewRepresentable {
   func makeNSView(context: Context) -> WindowAppearanceView { WindowAppearanceView() }
   func updateNSView(_ nsView: WindowAppearanceView, context: Context) {}
@@ -51,6 +61,7 @@ struct ToolbarIcon: View {
   var text: String? = nil
   var selected = false
   let action: () -> Void
+  @State private var hovered = false
 
   var body: some View {
     Button(action: action) {
@@ -61,10 +72,14 @@ struct ToolbarIcon: View {
       .padding(.horizontal, 9)
       .frame(minWidth: 36, minHeight: 32)
       .foregroundStyle(selected ? PaperTheme.accent : PaperTheme.ink)
-      .background(selected ? PaperTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
+      .background(
+        selected ? PaperTheme.selection : hovered ? PaperTheme.fill : .clear,
+        in: RoundedRectangle(cornerRadius: 8)
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .onHover { hovered = $0 }
     .help(title)
     .accessibilityLabel(title)
     .accessibilityAddTraits(selected ? .isSelected : [])

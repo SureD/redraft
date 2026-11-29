@@ -90,6 +90,12 @@ struct EditorInteractionTests {
       throw PaperTestFailure(message: "A save must not confirm an active IME candidate")
     }
     try expect(pending.localizedDescription.contains("确认正在输入的文字"), "Explain how to finish input")
+    model.openArticle(balcony.id)
+    try window.waitFor("Switching drafts must explain an unfinished candidate") {
+      model.notice?.contains("确认正在输入的文字") == true
+    }
+    try expect(
+      model.currentArticle?.id == draft, "An unfinished candidate keeps its writing surface")
     model.beginReview()
     try expect(!model.isEditorLocked, "A pending candidate must not be reviewed")
     _ = try window.js(
@@ -123,7 +129,7 @@ struct EditorInteractionTests {
       try (window.js("document.querySelector('.ProseMirror')?.textContent") as? String)?.contains(
         "薄荷长得非常慢") == true
     }
-    model.selectArticle(balcony.id)
+    model.openArticle(balcony.id)
     try window.waitFor("Mixed article must render the actual embedded table and local image") {
       try window.js(
         "!!document.querySelector('.ProseMirror table') && [...document.querySelectorAll('.ProseMirror img')].some(i=>i.complete && i.naturalWidth>0 && i.src.startsWith('redraft-image:'))"
@@ -167,12 +173,14 @@ struct EditorInteractionTests {
       images.data(for: undoURL) != pixel && (try Data(contentsOf: updatedFile)) == pixel,
       "Undo must keep the old image while export uses the replacement")
     let page = window.web
-    model.selectArticle(draft)
+    model.openArticle(draft)
     try window.waitFor("Returning to an article must restore its adopted revision") {
       try (window.js("document.querySelector('.ProseMirror')?.textContent") as? String)?.contains(
         "薄荷长得非常慢") == true
     }
-    try expect(window.web === page, "One writing surface supports the complete document")
+    try expect(
+      window.web === page && model.state.sidebarVisible,
+      "Switching drafts must retain the writing surface and the document list")
     // A second writer can publish while this page is showing an unconfirmed candidate.
     _ = try window.js(
       """
@@ -205,9 +213,53 @@ struct EditorInteractionTests {
       assets.stage("data:image/png;base64,Zm9v") == nil
         && assets.data(for: URL(fileURLWithPath: "/tmp/example.png")) == nil,
       "An image handle cannot introduce arbitrary files or non-image bytes")
+    try writeInMarkdownFolder(in: window)
     print(
-      "Real BlockNote window: focus, Chinese/emoji, split, undo, IME save checkpoint, proofreading, review, local image/table and article switching passed"
+      "Real BlockNote window: focus, Chinese/emoji, split, undo, IME checkpoint, proofreading, review, local image/table, article switching and Markdown saving passed"
     )
+  }
+
+  @MainActor private static func writeInMarkdownFolder(in window: OffscreenTestWindow) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let originalFile = folder.appendingPathComponent("第一篇.md")
+    try "# 第一篇\n\n第一篇正文。\n".write(to: originalFile, atomically: true, encoding: .utf8)
+    try "# 第二篇\n\n第二篇正文。\n".write(
+      to: folder.appendingPathComponent("第二篇.md"), atomically: true, encoding: .utf8)
+    let model = try WorkspaceViewModel(
+      store: WorkspaceStore(libraryAt: folder), reviewProvider: NoReviewProvider())
+    model.selectArticle(model.articles.first { $0.title == "第一篇" }!.id)
+    let host = NSHostingView(rootView: WorkspaceView(model: model))
+    host.sizingOptions = []
+    window.contentView = host
+    try window.waitForEditor(editable: true)
+    _ = try window.js("document.execCommand('insertText', false, '刚写下的内容。')")
+    model.openArticle(model.articles.first { $0.title == "第二篇" }!.id)
+    try window.waitFor("Switching did not render the next Markdown article") {
+      try window.js("document.querySelector('.ProseMirror').textContent.includes('第二篇正文')") as? Bool
+        == true
+    }
+    try window.waitFor("Fresh input did not reach the previous file after switching") {
+      try String(contentsOf: originalFile, encoding: .utf8).contains("刚写下的内容。")
+    }
+
+    let previous = model.currentArticle?.id
+    model.createArticle()
+    try window.waitFor("A new draft must start in the same writing surface") {
+      guard model.currentArticle?.id != previous, model.state.sidebarVisible else { return false }
+      return try window.js(
+        "document.activeElement?.classList.contains('ProseMirror') && !document.activeElement.textContent"
+      ) as? Bool == true
+    }
+    _ = try window.js("document.execCommand('insertText', false, '新稿落笔。')")
+    model.saveWriting()
+    try window.waitFor("A newly written document did not appear and save to Markdown") {
+      guard model.currentSaveStatus == .saved, let file = model.articleLocation,
+        model.filteredArticles.contains(where: { $0.displayTitle == "新稿落笔。" })
+      else { return false }
+      return try String(contentsOf: file, encoding: .utf8).contains("新稿落笔。")
+    }
   }
 
   @MainActor private static func checkpoint(

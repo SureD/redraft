@@ -6,9 +6,10 @@
   --ink-secondary: #65615b;
   --mark: #855333;
   --menu-surface: #f7f5f0;
+  /* Match the column width and adaptive inset in the native WritingView. */
   --column-width: 640px;
-  --column-inset: 48px;
-  --editor-width: calc(var(--column-width) + var(--column-inset) * 2);
+  --column-inset: clamp(40px, 8vw, 48px);
+  --column-edge: max(var(--column-inset), calc((100vw - var(--column-width)) / 2));
   --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
   --code-font: ui-monospace, "SF Mono", Menlo, monospace;
   --heading-1: 1.53em;
@@ -48,11 +49,10 @@ body { font-family: var(--ui-font); }
 }
 .redraft-paper .bn-editor {
   box-sizing: border-box;
-  max-width: var(--editor-width);
   min-height: 100vh;
-  /* Use the same width as the native title, including the classic scrollbar. */
-  margin-inline-start: max(0px, calc((100vw - var(--editor-width)) / 2));
-  padding: 0 var(--column-inset) 88px;
+  padding-block: 0 88px;
+  /* The classic scrollbar already occupies part of the trailing margin. */
+  padding-inline: var(--column-edge) max(0px, calc(var(--column-edge) + 100% - 100vw));
   border-radius: 0;
   font-family: var(--ui-font);
   font-size: 17px;
@@ -74,12 +74,23 @@ body { font-family: var(--ui-font); }
 .redraft-paper [data-prev-level="2"] { --prev-level: var(--heading-2); }
 .redraft-paper [data-prev-level="3"] { --prev-level: var(--heading-3); }
 .redraft-paper .bn-visual-media { max-width: 100%; height: auto; }
+.redraft-paper .bn-editor [data-content-type="table"] .tableWrapper {
+  /* Keep the table on the text edge while reserving space for its handles. */
+  box-sizing: border-box;
+  margin-inline-start: calc(-1 * var(--bn-table-handle-size));
+  inline-size: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
+}
 .redraft-paper .bn-editor [data-content-type="table"] :is(th, td) { border-color: var(--line); }
 .redraft-paper .bn-editor[contenteditable="true"] .bn-trailing-block:hover::before {
   content: "点击继续写作";
   font-size: 13px;
   line-height: 30px;
   color: var(--ink-secondary);
+}
+.redraft-paper .bn-side-menu .mantine-UnstyledButton-root:not(.mantine-Menu-item) {
+  inline-size: calc(var(--column-inset) / 2);
+  min-inline-size: 0;
+  padding-inline: 0;
 }
 .redraft-paper .bn-side-menu .mantine-UnstyledButton-root:not(.mantine-Menu-item) svg {
   width: 18px;

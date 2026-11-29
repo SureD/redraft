@@ -14,19 +14,11 @@ struct InspectorView: View {
           model.enterReview()
         }
         tab(.provenance, label: "轨迹", title: "段落轨迹", action: model.showProvenance)
-        Spacer(minLength: 4)
-        Button {
-          model.state.inspectorVisible = false
-        } label: {
-          Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
-            .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).foregroundStyle(PaperTheme.secondaryText)
-        .help("收起侧栏").accessibilityLabel("收起侧栏")
+        Spacer(minLength: 0)
       }
-      .padding(.horizontal, 16).frame(height: 52)
-      Rectangle().fill(PaperTheme.separator).frame(height: 1)
+      .padding(.horizontal, WorkspaceLayout.toolbarInset)
+      .frame(height: WorkspaceLayout.toolbarHeight)
+      WorkspaceLayout.toolbarDivider
       if let article = model.currentArticle {
         switch model.state.inspectorTab {
         case .annotations:

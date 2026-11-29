@@ -142,11 +142,10 @@ private final class LibraryLifecycle: NSObject, NSApplicationDelegate, Observabl
       let queue = Result { try NotionPublishingQueue(folder: folder) }
       let model = WorkspaceViewModel(
         store: store, reviewProvider: DemoReviewProvider(),
-        proofreadingProvider: LocalProofreadingProvider(), publishingQueue: try? queue.get(),
+        publishingQueue: try? queue.get(),
         notionUnavailable: queue.failure?.localizedDescription)
       migrateLegacyDrafts(into: store, model: model)
       if model.currentArticle == nil { model.newArticle() }
-      if !model.filteredArticles.isEmpty { model.state.sidebarVisible = true }
       workspace?.model.publishingQueue?.stop()
       workspace = Workspace(folder: folder, store: store, model: model)
       model.publishingQueue?.start()

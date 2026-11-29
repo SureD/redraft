@@ -43,7 +43,9 @@ final class ProofreadingSession: ObservableObject {
   deinit { task?.cancel() }
 
   func update(_ document: Article?) {
-    guard articleID != document?.id || revisionID != document?.revisionID else { return }
+    guard provider != nil, articleID != document?.id || revisionID != document?.revisionID else {
+      return
+    }
     let sameArticle = articleID == document?.id
     articleID = document?.id
     revisionID = document?.revisionID

@@ -28,7 +28,9 @@ final class WorkspaceViewModel: ObservableObject {
   private let proofreading: ProofreadingSession
   private var pendingProofreadingEdit: ProofreadingEdit?
   private var subscriptions: Set<AnyCancellable> = []
+  private var editorConfirmation: Task<Void, any Error>?
   private var writingSave: Task<Void, any Error>?
+  private var isNavigating = false
   // A BlockNote undo can bring a removed block ID and its annotation scope back.
   private var removedMarks: [UUID: String] = [:]
 
@@ -106,11 +108,20 @@ final class WorkspaceViewModel: ObservableObject {
   func checkpointAndSave() async throws {
     if let writingSave { return try await writingSave.value }
     let task = Task {
-      try await editorCheckpoint?()
+      try await confirmEditorChanges()
       try store.flush()
     }
     writingSave = task
     defer { writingSave = nil }
+    try await task.value
+  }
+
+  private func confirmEditorChanges() async throws {
+    if let editorConfirmation { return try await editorConfirmation.value }
+    guard let editorCheckpoint else { return }
+    let task = Task { try await editorCheckpoint() }
+    editorConfirmation = task
+    defer { editorConfirmation = nil }
     try await task.value
   }
 
@@ -272,6 +283,42 @@ final class WorkspaceViewModel: ObservableObject {
   var markedCount: Int { currentArticle?.marks.count ?? 0 }
   var unresolvedCount: Int { currentArticle?.changes.filter { $0.decision == nil }.count ?? 0 }
 
+  func openArticle(_ id: UUID) {
+    guard state.section != .articles || state.selectedArticleID != id else { return }
+    navigateFromEditor { self.selectArticle(id) }
+  }
+
+  func createArticle() {
+    navigateFromEditor(newArticle)
+  }
+
+  func openExamples() {
+    navigateFromEditor(showExamples)
+  }
+
+  private func navigateFromEditor(_ action: @escaping @MainActor () -> Void) {
+    guard !isNavigating, state.sheet == nil else { return }
+    guard !isEditorLocked, editorCheckpoint != nil else {
+      action()
+      return
+    }
+    let articleID = state.selectedArticleID
+    isNavigating = true
+    Task {
+      defer { isNavigating = false }
+      do {
+        try await confirmEditorChanges()
+        guard state.sheet == nil, state.section == .articles, state.selectedArticleID == articleID
+        else {
+          return
+        }
+        action()
+      } catch {
+        showNotice(error.localizedDescription)
+      }
+    }
+  }
+
   func selectArticle(_ id: UUID) {
     guard articles.contains(where: { $0.id == id }) else { return }
     if state.selectedArticleID != id { removedMarks.removeAll() }
@@ -286,7 +333,6 @@ final class WorkspaceViewModel: ObservableObject {
       try store.insert(article)
       state.articleQuery = ""
       selectArticle(article.id)
-      state.sidebarVisible = false
       selectBlock(article.blocks.first?.id)
     } catch { report(error) }
   }
@@ -440,6 +486,12 @@ final class WorkspaceViewModel: ObservableObject {
         ?? article.changes.first
     else { return }
     selectChange(change.id)
+  }
+
+  func showReviewScope() {
+    guard state.section == .articles, state.sheet == nil, currentArticle != nil else { return }
+    state.inspectorTab = .marks
+    state.inspectorVisible = true
   }
 
   func showAnnotations(for blockID: UUID) {

@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-11-29",
-  "reviewedSourceHash": "0c2eb86328eac871b905267b2590bfca5dd30e7f66df9a3d5a65fe150d96161e",
+  "reviewedSourceHash": "9dc5f27926bc5565e9e94e0add10d3cd577ea0e75dbba859ef39620d3104ac69",
   "packageDependency": {
     "from": "App",
     "to": "RedraftCore",
@@ -51,7 +51,7 @@
       "subtitle": "BlockNote · WebKit · SwiftUI",
       "layer": "app",
       "status": "partial",
-      "summary": "整篇正文使用随包的 BlockNote。原生窗口管理可选标题、批注检查器和历史，WebKit 保持输入、选区与撤销。",
+      "summary": "原生标题与 BlockNote 正文共用一列。WebKit 保持输入、选区与撤销，审阅与历史通过独立模式打开。",
       "files": [
         "App/Editor/WritingView.swift",
         "App/Editor/BlockNoteEditor.swift",
@@ -67,7 +67,6 @@
         "WebEditor/package.json",
         "App/Workspace/WorkspaceView.swift",
         "App/Review/AnnotationPanel.swift",
-        "App/Review/ProofreadingPanel.swift",
         "App/Review/BlockTrailPanel.swift",
         "App/Review/InspectorView.swift",
         "App/Shared/PaperTheme.swift",
@@ -87,10 +86,10 @@
       "done": [
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴、斜杠菜单和整篇撤销",
         "组字确认后按文章与基准版本提交，保留既有批注的块身份",
-        "保存和导出时核对 WebKit 提交版本，等待已确认的组字并报告仍在进行的输入或图片导入",
+        "切换稿件、新建、保存和导出时确认 WebKit 提交版本，等待组字确认并提示仍在进行的输入或图片导入",
         "本地资源加载和图片导入，正文中的图片引用使用资源标识",
-        "深浅色主题统一原生标题和正文版式，批注按需打开并高亮对应块",
-        "随写润色逐条应用并独立撤销，已有整轮批注可单独成稿"
+        "标题、正文及图表共用栏线，深浅色和两种滚动条下保持相同边距",
+        "主动进入审阅时高亮对应块，已有整轮批注可单独成稿"
       ],
       "next": [
         "实机验证系统拼音候选窗的确认和取消",
@@ -145,11 +144,10 @@
       ],
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
-        "文章库在宽窗内嵌，窄窗使用抽屉，切换稿件后回到正文",
+        "文档列表在宽窄窗口内嵌且可收起，新建与切换保留列表状态",
         "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及定位当前 Markdown 文件",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
-        "按段检查并隔离过期建议，采用时核对当前原文",
         "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面"
       ],
       "next": [
@@ -397,7 +395,7 @@
       "subtitle": "FoundationModels · 按段摘录",
       "layer": "adapters",
       "status": "partial",
-      "summary": "设备端语言模型检查基础行文，无法推理时给出标明来源的规则建议。作者仍可将摘录复制到自己的 Agent 会话。",
+      "summary": "可以将摘录复制到作者自己的 Agent 会话。设备端行文检查保留为可注入适配器，写作窗口暂停自动检查。",
       "files": [
         "App/ViewModels/WorkspaceViewModel.swift",
         "App/Review/ProofreadingProvider.swift",
@@ -409,11 +407,12 @@
         "DemoReviewProvider"
       ],
       "done": [
-        "用 Apple Intelligence 在设备上润色基础行文，保留本机规则备用路径",
+        "保留 Apple Intelligence 和本机规则两种润色适配实现，测试覆盖过期建议与独立撤销",
         "复制当前选区或内容块、文章 ID、修订号、块 ID 和作者要求",
         "本地示例可经审阅流程展示并由作者确认"
       ],
       "next": [
+        "提供独立的助手界面",
         "提供写作上下文查询与批注提交接口",
         "验证初始化专用写作会话，以及换用工具后接续文章上下文"
       ],
@@ -615,7 +614,7 @@
       "from": "workspace",
       "to": "ai",
       "kind": "actual",
-      "label": "分批读取当前稿",
+      "label": "注入润色服务时分批读取当前稿",
       "evidence": {
         "file": "App/Models/ProofreadingSession.swift",
         "needle": "let result = try await provider.suggestions(for: batch)"

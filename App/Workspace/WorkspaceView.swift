@@ -6,52 +6,20 @@ struct WorkspaceView: View {
   @ObservedObject var model: WorkspaceViewModel
 
   var body: some View {
-    GeometryReader { geometry in
-      let inlineLibrary = geometry.size.width >= 1080
-      let showsDrawer = model.state.sidebarVisible && !inlineLibrary
+    HStack(spacing: 0) {
+      if showsDocuments {
+        ArticleSidebar(model: model).frame(width: WorkspaceLayout.documentListWidth)
+        columnDivider
+      }
       VStack(spacing: 0) {
         windowToolbar
-        Divider()
-
-        ZStack(alignment: .leading) {
-          HStack(spacing: 0) {
-            if model.state.sidebarVisible && inlineLibrary {
-              ArticleSidebar(model: model).frame(width: 248)
-              Divider()
-            }
-            manuscript
-            if let article = model.currentArticle, inspectorVisible || proofreadingVisible {
-              Divider()
-              Group {
-                if inspectorVisible {
-                  InspectorView(model: model)
-                } else {
-                  ProofreadingPanel(model: model, article: article)
-                }
-              }
-              .frame(width: geometry.size.width >= 1200 ? 328 : 304)
-            }
-          }
-          .accessibilityHidden(showsDrawer)
-
-          if showsDrawer {
-            Button {
-              model.state.sidebarVisible = false
-            } label: {
-              Color.black.opacity(0.20)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-            .accessibilityHidden(true)
-
-            ArticleSidebar(model: model, dismissOnSelection: true)
-              .frame(width: 264)
-              .shadow(color: .black.opacity(0.14), radius: 14, x: 4)
-          }
-        }
+        WorkspaceLayout.toolbarDivider
+        manuscript
       }
-      .onChange(of: inlineLibrary) { _, inline in
-        if !inline { model.state.sidebarVisible = false }
+      if inspectorVisible {
+        columnDivider
+        InspectorView(model: model)
+          .frame(width: 320)
       }
     }
     .frame(minWidth: 780, minHeight: 532)
@@ -63,6 +31,10 @@ struct WorkspaceView: View {
     .sheet(item: $model.state.sheet) { sheet in WorkspaceSheetView(model: model, sheet: sheet) }
   }
 
+  private var columnDivider: some View {
+    Rectangle().fill(PaperTheme.separator).frame(width: 1)
+  }
+
   private var manuscript: some View {
     Group {
       if model.state.section == .examples {
@@ -72,7 +44,7 @@ struct WorkspaceView: View {
       } else {
         VStack(spacing: 16) {
           Text("选择一篇文章或开始写作").font(.title3.weight(.medium))
-          Button("新建文章", action: model.newArticle).buttonStyle(.borderedProminent)
+          Button("新建文章", action: model.createArticle).buttonStyle(.borderedProminent)
         }
         .padding(24)
       }
@@ -111,59 +83,71 @@ struct WorkspaceView: View {
     model.state.inspectorVisible && model.state.section == .articles && model.currentArticle != nil
   }
 
-  private var proofreadingVisible: Bool {
-    model.state.proofreadingVisible && !inspectorVisible && model.state.section == .articles
-      && model.currentArticle != nil
+  private var showsDocuments: Bool {
+    model.state.sidebarVisible && !inspectorVisible
   }
 
   private var windowToolbar: some View {
     HStack(spacing: 8) {
-      ToolbarIcon(
-        title: "文章库 · ⌃⌘S", symbol: "sidebar.left", text: "文章库",
-        selected: model.state.sidebarVisible
-      ) {
-        model.state.sidebarVisible.toggle()
+      if inspectorVisible {
+        ToolbarIcon(title: "关闭审阅", symbol: "chevron.left", text: "关闭审阅") {
+          model.state.inspectorVisible = false
+        }
+      } else {
+        if !showsDocuments {
+          ToolbarIcon(title: "显示文档列表 · ⌃⌘S", symbol: "sidebar.left") {
+            model.state.sidebarVisible = true
+          }
+          ToolbarIcon(title: "新建文章 · ⌘N", symbol: "plus", action: model.createArticle)
+        }
+        if model.state.section == .examples {
+          ToolbarIcon(title: "返回写作", symbol: "chevron.left", text: "返回写作") {
+            model.state.section = .articles
+          }
+        }
       }
-      ToolbarIcon(title: "新建文章 · ⌘N", symbol: "square.and.pencil", action: model.newArticle)
-      Spacer(minLength: 12)
-      if let status = model.currentSaveStatus {
+      Spacer(minLength: 8)
+      if !inspectorVisible, model.state.section == .articles {
+        switch model.currentArticle?.phase {
+        case .ready:
+          ToolbarIcon(
+            title: "阅读本轮批注", symbol: "text.bubble", text: "待审阅", action: model.enterReview)
+        case .running:
+          ToolbarIcon(
+            title: "查看批注进度", symbol: "clock", text: "批注中", action: model.showReviewScope)
+        default:
+          EmptyView()
+        }
+      }
+      if let status = model.currentSaveStatus, status != .empty {
         saveStatusButton(status)
       }
       if model.canFinishWriting || model.isFinishingWriting {
         notionButton
       }
-      if model.currentArticle != nil && model.state.section == .articles {
-        ToolbarIcon(
-          title: proofreadingVisible ? "收起 Redraft 助手" : "展开 Redraft 助手",
-          symbol: "sidebar.right", text: "Redraft 助手", selected: proofreadingVisible
-        ) {
-          let showsProofreading = !proofreadingVisible
-          model.state.inspectorVisible = false
-          model.state.proofreadingVisible = showsProofreading
-        }
-      }
       moreMenu
     }
-    .padding(.horizontal, 16)
-    .frame(height: 48)
+    .padding(.horizontal, WorkspaceLayout.toolbarInset)
+    .frame(height: WorkspaceLayout.toolbarHeight)
     .background(PaperTheme.paper)
   }
 
   private func saveStatusButton(_ status: LibrarySaveStatus) -> some View {
     let label: (text: String, symbol: String) =
       switch status {
-      case .empty: ("空白新稿", "doc")
       case .saving: ("正在保存", "arrow.trianglehead.clockwise")
-      case .saved: ("已保存到本机", "checkmark.circle")
+      case .saved: ("已保存", "checkmark.circle")
       case .failed: ("保存失败", "exclamationmark.triangle")
+      case .empty: ("空白新稿", "doc")
       }
     let failure: String? = if case .failed(let reason) = status { reason } else { nil }
     return Button {
       model.showSheet(.libraryStorage)
     } label: {
       Label(label.text, systemImage: label.symbol)
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: 13, weight: .medium))
         .foregroundStyle(failure == nil ? PaperTheme.secondaryText : PaperTheme.deletion)
+        .accessibilityLabel(label.text)
         .padding(.horizontal, 8)
         .frame(minHeight: 32)
         .contentShape(Rectangle())
@@ -197,10 +181,7 @@ struct WorkspaceView: View {
         }
         Button("批注这段…") { model.showSheet(.customMark) }
           .disabled(model.selectedBlock == nil || model.isEditorLocked)
-        Button("批注范围") {
-          model.state.inspectorTab = .marks
-          model.state.inspectorVisible = true
-        }
+        Button("批注范围", action: model.showReviewScope)
         Button("段落轨迹", action: model.showProvenance).disabled(model.selectedBlock == nil)
         Divider()
         Button("复制摘录给 Agent", action: model.copyExcerptForAgent)
@@ -216,12 +197,14 @@ struct WorkspaceView: View {
         Button("Notion 设置…") { model.showSheet(.notionSettings) }
         Divider()
       }
+      Button("改写范例", action: model.openExamples)
       Button("字数统计") { model.showSheet(.statistics) }.disabled(model.currentArticle == nil)
       Button("快捷键") { model.showSheet(.shortcuts) }
       Button("关于 Redraft") { model.showSheet(.about) }
     } label: {
       Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
-        .frame(width: 34, height: 32)
+        .foregroundStyle(PaperTheme.secondaryText)
+        .frame(width: 36, height: 32)
         .contentShape(Rectangle())
     }
     .menuStyle(.borderlessButton)
@@ -230,5 +213,4 @@ struct WorkspaceView: View {
     .help("更多")
     .accessibilityLabel("更多")
   }
-
 }

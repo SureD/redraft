@@ -93,12 +93,12 @@ struct WorkspaceSheetView: View {
           .resizable().scaledToFit().frame(width: 70, height: 70).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 7) {
           Text("Redraft").font(.headline)
-          Text("伴随式写作编辑器").foregroundStyle(.secondary)
+          Text("本地 Markdown 写作编辑器").foregroundStyle(.secondary)
           Text("macOS · BlockNote").font(.caption).foregroundStyle(.secondary)
         }
       }
       Divider()
-      Text("文章保存在本机。Redraft 助手会随写作检查行文，你可以逐条把建议应用到正文。")
+      Text("稿件和附件保存在你选定的文件夹里。")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       dismissButton
     case .libraryStorage:
@@ -109,8 +109,8 @@ struct WorkspaceSheetView: View {
       VStack(spacing: 12) {
         shortcut("新建文章", "⌘ N")
         shortcut("立即保存", "⌘ S")
-        shortcut("切换文章库", "⌃ ⌘ S")
-        shortcut("显示 Redraft 助手或阅读待处理批注", "⌘ ↩")
+        shortcut("切换文档列表", "⌃ ⌘ S")
+        shortcut("阅读本轮批注", "⌘ ↩")
         Divider()
         shortcut("粗体 / 斜体 / 下划线", "⌘ B / I / U")
         shortcut("插入图片、表格等内容", "/")
