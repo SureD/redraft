@@ -8,7 +8,7 @@ import { createEditor, type Blocks, type Editor } from "./schema";
 import { WritingView } from "./view";
 
 type Open = { token: string; blocks: Blocks; editable: boolean; focus: boolean };
-type Configuration = { editable?: boolean; highlight?: string | null };
+type Configuration = { editable?: boolean; highlight?: string | null; reveal?: boolean };
 type ProofreadingEdit = {
   token: string; version: number; requestID: string; blockID: string;
   paragraph: string; original: string; replacement: string;
@@ -208,7 +208,7 @@ class WritingSession {
     });
   }
 
-  configure({ editable, highlight }: Configuration) {
+  configure({ editable, highlight, reveal }: Configuration) {
     if (editable !== undefined) {
       if (this.composing) this.nextEditable = editable;
       else if (editable !== this.editable) {
@@ -216,7 +216,7 @@ class WritingSession {
         this.render();
       }
     }
-    if (highlight === undefined || highlight === this.highlight) return;
+    if (highlight === undefined || (highlight === this.highlight && !reveal)) return;
     this.highlight = highlight;
     this.lastSelection = undefined; // A click can reselect a block after native highlighted another one.
     const selector = highlight ? `.bn-block[data-id="${CSS.escape(highlight)}"]` : null;

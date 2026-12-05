@@ -2,6 +2,16 @@
 
 本文记录实现方案、模块职责与验证结果。[产品规划](design.md)描述面向作者的特性和交互。
 
+## 个人 Agent 与写作宿主（2026-12-01）
+
+[架构与调研](docs/personal-agent.md)记录身份、作者记忆、会话、上下文、能力和执行后端的所有权。`PersonalAgentKit` 是独立 Swift 包。Redraft 注册写作上下文投影及相应工具，按稿件保存作者可读的问答和已产生的资料。默认文档列表与稿纸在正常输入时保持可用。
+
+DSH SDK 通过标准输入输出接受会话指令。宿主冻结本轮工具表，桥接进程在本机回环端口提供本轮专用的 MCP 工具服务。模型请求执行工具时，Swift 侧按注册表分派，依照稿件版本和原文检查产物。每次成功回合结束并刷新 DSH 持久化记录，后续回合可以在新进程恢复同一原生会话。私有运行记录与宿主的可读会话分别持久化。 [DSH SDK 服务](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/server)
+
+### 停笔修订（2026-12-05）
+
+组字结束并提交当前修订后，工作区等待短暂写作间隔，向按稿件恢复的 DSH 编辑会话发起请求。编辑会话读取本次冻结的稿件，提交内容摘要和具体原句替换。客户端核实原句与版本，再在独立副本上应用替换。Markdown 稿库保存文章和附件，副本的文章 ID 同时用于幂等另存。切换文章、继续编辑或开始组字时，工作区取消旧请求，版本匹配的已完成修订可以恢复。临时修订和对话记录各自保存，个人职责和作者约定供两者使用。
+
 ## 专注写作窗口（2026-11-29）
 
 SwiftUI 使用同高工具栏和连续分隔线装配 220 点文档列表与稿纸。列表在最小窗口仍内嵌，收起和恢复时复用同一个 `WKWebView`。标题和正文根据编辑区宽度计算相同的列宽，Web 侧计入传统滚动条占用的空间。新建、打开另一篇文档及进入改写范例前确认 WebKit 的最新输入，随后由稿库按原节奏自动保存。
@@ -18,7 +28,7 @@ SwiftUI 使用同高工具栏和连续分隔线装配 220 点文档列表与稿�
 
 作者点「写完」后，发送队列记录当时的稿件版本和目标页。凭证由 macOS 钥匙串保存，队列随作者的文件夹恢复。Notion 接收可编辑的页面正文，并上传引用的本机图片。发送完成后记录远端页面链接，后续提交可复用已确认的结果。 [Notion 创建页面](https://developers.notion.com/reference/post-page.md) · [图片上传](https://developers.notion.com/guides/data-apis/uploading-small-files)
 
-「复制摘录给 Agent」只输出当前块或块内选区、文章 ID、块 ID、基准版本和批注要求；无网络发送或后台任务。按段提交资料、核对过期建议和接入作者所选工具仍是后续工作，而不是由编辑器依赖代办。
+「复制摘录给 Agent」可将当前块或块内选区、文章 ID、块 ID、基准版本和批注要求放入剪贴板。应用内的个人助手另由宿主提供已提交的材料和工具。
 
 ## 随写润色（2026-11-28）
 
@@ -26,9 +36,9 @@ SwiftUI 使用同高工具栏和连续分隔线装配 220 点文档列表与稿�
 
 作者点「应用到正文」时，Swift 校验文章、修订和原文，BlockNote 再检查当前页面与精确原文，把替换做成可独立撤销的事务。事务走现有正文提交和本机保存路径。润色建议只存在于当前窗口，已保存的整轮批注仍由 `ArticleSession` 管理。
 
-## Agent 接入与任务执行（2026-11-28）
+## 通用外部 Agent 会话设想（2026-11-28）
 
-整轮读稿仍通过 `ReviewProviding` 注入本地演示，以文章版本为基准发起和校验一轮批注。外部 Agent 接入、写作上下文的持久化和外部任务调度处于设计阶段。
+此节记录早期的通用会话方案。当前 Personal Agent 使用前述 DSH SDK 会话。独立整轮批注仍通过 `ReviewProviding` 注入本地演示。
 
 Redraft 发起写作 Agent 的建立流程，并生成初始化 Prompt。作者在选定的工具中新建专用会话，通过该 Prompt 设定写作助手角色、连接 Redraft 并了解工具用法。模型调用、工具执行和会话管理由所选工具的 harness 负责。Redraft 保存写作助手配置、作者偏好和文章协作状态。
 
@@ -85,7 +95,7 @@ Redraft 发起写作 Agent 的建立流程，并生成初始化 Prompt。作者�
 | 正文、富文本与历史 | 当前是 Core 值快照；早期 LoroDoc 方案尚未替代当前文档所有者 | LoroText 表示正文与富文本标记，Cursor 定位段落边界，forkAt 读取历史版本。Swift 绑定仍标为实验性，相关类型封装在文档模块内。采用完整快照以保留早期草稿。[Swift 绑定](https://github.com/loro-dev/loro-swift) · [快照格式](https://loro.dev/docs/tutorial/encoding) |
 | 文本对比 | 现有 `TextDiffing` 接口，具体实现待开发 | 设计方案使用 NaturalLanguage 分词和 Swift 标准库比较段落中的句词与标点。[Apple 分词接口](https://developer.apple.com/documentation/naturallanguage/nltokenizer) |
 | 本地保存与归档 | UTF-8 Markdown、相对路径附件、Redraft 附加状态、Notion API | 作者掌握本机稿件文件夹，主动标记写完后归档到 Notion。 |
-| AI 润色与 Agent 接入 | `FoundationModels` 设备端润色、`ReviewProviding` 整轮演示。计划在用户选定的工具中初始化专用写作会话，通过 CLI 或 MCP 与 Redraft 协作 | 润色在设备上检查基础行文。外部 Agent 用于深入读稿与查证。 |
+| AI 润色与 Agent 接入 | `FoundationModels` 设备端润色、`ReviewProviding` 整轮演示。个人助手通过 DSH SDK 与 MCP 工具处理开放式委托 | 润色在设备上检查基础行文。外部 Agent 用于深入读稿与查证。 |
 | 工程组织 | XcodeGen 生成 macOS 工程，SwiftPM 管理本地核心包，npm 锁定 BlockNote 和前端依赖 | `make build` 先生成离线资源，再把它们复制进 App。核心逻辑可以独立测试，编辑器交互在 WebKit 和浏览器中验证。[XcodeGen](https://github.com/yonaskolb/XcodeGen) |
 
 ## 模块与依赖
@@ -98,7 +108,7 @@ macOS 应用负责界面和外部服务，依赖本地 Swift 包 RedraftCore。�
 | RedraftCore | 文章会话 | 校验编辑与批注的基准版本，成稿时归档本轮的原文、批注及作者决定。 | 文档与版本、`ReviewProviding` |
 | RedraftCore | 文档与版本 | 保存块及表格的身份、语义富文本和版本快照，转换编辑页的块树。 | Foundation |
 | RedraftCore | 文本对比（Diff） | 定义两稿间的有序差异片段，具体比较器待实现。 | Swift 标准库 |
-| macOS 应用 | AI 润色与批注接入 | 本机模型或基础规则检查正文。`ReviewProviding` 支持整轮演示。作者可以把当前摘录复制到自己的会话。 | `FoundationModels`、`ReviewProviding`、系统剪贴板 |
+| macOS 应用 | 个人助手与审阅 | 持久身份和作者约定跨稿使用，问答及产物按工作会话保存。宿主装配每轮材料及能力，DSH 经 SDK 执行委托。独立的整轮审阅通过协议注入。 | `PersonalAgentKit`、`WritingAgentSession`、DSH SDK、MCP、`ReviewProviding` |
 | macOS 应用 | 本地文章库 | `WorkspaceStore` 汇集会话变更，按篇写入普通 Markdown、附件和 Redraft 附加状态。 | Foundation、Core 文档和历史类型 |
 | macOS 应用 | Notion 归档 | 从稿件快照发送可编辑的 Notion 页面，保存队列与确认结果。 | Notion API、macOS 钥匙串、Core 文档 |
 

@@ -28,6 +28,67 @@ extension DocumentBlock {
   }
 }
 
+extension DocumentBlock {
+  /// Literal Markdown and block quotations are readable context, outside editable prose.
+  public var permitsProseEdits: Bool {
+    kind == .text && blockNote?.variant != .quote && blockNote?.markdownLiteral == nil
+  }
+
+  /// Ranges are nonoverlapping UTF-16 coordinates in this block's original text. Each
+  /// changed span must have uniform formatting. Inline code and its contents stay intact.
+  public func applyingProseEdits(_ edits: [TextEdit]) throws -> DocumentBlock {
+    guard !edits.isEmpty else { return self }
+    guard permitsProseEdits else { throw EditingError.invalidTarget }
+    var result = self
+    var body = text
+    try body.validate()
+    var inline = editorInline(body, overlay: blockNote?.inline)
+    var previousStart: Int?
+    for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
+      guard edit.blockID == id else { throw EditingError.invalidTarget }
+      let range = edit.range
+      _ = try body.range(forUTF16: range)
+      let end = NSMaxRange(range)
+      if let previousStart, end > previousStart || range.location == previousStart {
+        throw EditingError.invalidRange
+      }
+      previousStart = range.location
+      // Partial overlaps would collapse font, paragraph or editor-only marks into one style.
+      guard
+        body.runs.allSatisfy({ run in
+          let overlap = NSIntersectionRange(run.range, range).length
+          return overlap == 0 || overlap == range.length
+        })
+      else { throw EditingError.invalidRange }
+      var offset = 0
+      var inserted = false
+      for index in inline.indices {
+        let span = inline[index]
+        let stop = offset + span.text.utf16.count
+        let atEnd = index == inline.count - 1 && range.location == stop
+        if !inserted, (range.location >= offset && range.location < stop) || atEnd {
+          guard end <= stop, span.attributes.styles["code"] != .bool(true) else {
+            throw EditingError.invalidRange
+          }
+          let local = NSRange(location: range.location - offset, length: range.length)
+          guard let slice = Range(local, in: span.text) else { throw EditingError.invalidRange }
+          inline[index].text.replaceSubrange(slice, with: edit.replacement)
+          inserted = true
+          break
+        }
+        offset = stop
+      }
+      guard inserted else { throw EditingError.invalidRange }
+      try body.replace(range, with: edit.replacement)
+      inline.removeAll { $0.text.isEmpty }
+    }
+    result.text = body.normalized()
+    if blockNote?.inline != nil { result.blockNote?.inline = inline }
+    try result.validate()
+    return result
+  }
+}
+
 extension RichTextContent {
   fileprivate func applyingAnnotations(_ changes: [ReviewChange]) throws -> RichTextContent {
     let edits = try changes.flatMap { change -> [TextEdit] in
@@ -64,7 +125,7 @@ extension RichTextContent {
     return result.normalized()
   }
 
-  private mutating func replace(_ range: NSRange, with replacement: String) throws {
+  fileprivate mutating func replace(_ range: NSRange, with replacement: String) throws {
     let indices = try self.range(forUTF16: range)
     // New text inherits the formatting at the edit; unaffected runs keep their original styling.
     let inheritedOffset = min(range.location, max(0, string.utf16.count - 1))

@@ -1,7 +1,7 @@
 import Foundation
 
 enum WorkspaceSection: String, CaseIterable { case articles, examples }
-enum InspectorTab: String, CaseIterable { case marks, annotations, provenance }
+enum InspectorTab: String, CaseIterable { case marks, annotations, provenance, assistant }
 enum ArticlePhase: String { case idle, running, ready }
 enum ExampleFilter: String, CaseIterable {
   case all, accept, keep, rewrite

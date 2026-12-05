@@ -143,9 +143,11 @@ private final class LibraryLifecycle: NSObject, NSApplicationDelegate, Observabl
       let model = WorkspaceViewModel(
         store: store, reviewProvider: DemoReviewProvider(),
         publishingQueue: try? queue.get(),
-        notionUnavailable: queue.failure?.localizedDescription)
+        notionUnavailable: queue.failure?.localizedDescription,
+        agentRuntime: DSHAgentRuntime())
       migrateLegacyDrafts(into: store, model: model)
       if model.currentArticle == nil { model.newArticle() }
+      workspace?.model.stopAgentWork()
       workspace?.model.publishingQueue?.stop()
       workspace = Workspace(folder: folder, store: store, model: model)
       model.publishingQueue?.start()
@@ -210,7 +212,10 @@ private final class LibraryLifecycle: NSObject, NSApplicationDelegate, Observabl
         shouldQuit = alert.runModal() == .alertSecondButtonReturn
       }
       terminationPending = false
-      if shouldQuit { workspace.model.publishingQueue?.stop() }
+      if shouldQuit {
+        workspace.model.stopAgentWork()
+        workspace.model.publishingQueue?.stop()
+      }
       sender.reply(toApplicationShouldTerminate: shouldQuit)
     }
     return .terminateLater

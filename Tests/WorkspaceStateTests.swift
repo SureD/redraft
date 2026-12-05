@@ -23,7 +23,408 @@ struct WorkspaceStateTests {
     try sharedReferencesStayValid()
     try await injectedReviewResultsAndFailures()
     try await proofreadingFollowsCurrentDraft()
-    print("Workspace UI state: 16 scenarios passed")
+    try await writingAgentFollowsDraftAndCreatesIndependentFile()
+    try await recoversWritingJournalAndKeepsUnreadableArchive()
+    try await quietRevisionTracksTheCurrentManuscript()
+    print("Workspace UI state: 19 scenarios passed")
+  }
+
+  @MainActor
+  private static func writingAgentFollowsDraftAndCreatesIndependentFile() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let domain = "redraft.test." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+
+    let profiles = PersonalAgentProfileStore(
+      directory: folder.appendingPathComponent(".test-profile"))
+    let store = try WorkspaceStore(libraryAt: folder)
+    let block = DocumentBlock(text: .init(string: "初稿"))
+    let original = Article(title: "原稿", blocks: [block, DocumentBlock(text: .init(string: "另一段"))])
+    let other = Article(title: "另稿", blocks: [DocumentBlock()])
+    try store.insert(other)
+    try store.insert(original)
+    func open(_ runtime: TestWritingAgent) -> WorkspaceViewModel {
+      WorkspaceViewModel(
+        store: store, reviewProvider: NoReviewProvider(), agentRuntime: runtime,
+        agentDelay: .milliseconds(35), agentPreferences: preferences, agentProfileStore: profiles)
+    }
+    let runtime = TestWritingAgent()
+    let model = open(runtime)
+    try expect(!model.state.inspectorVisible, "Writing starts on paper with the assistant folded")
+    model.setAgentBackgroundEnabled(false)
+
+    model.sendToAgent("请记住偏好，并写篇新稿", selection: "本句")
+    try await untilAgent("首轮没有结束") { model.agent.exchanges.last?.state == .completed }
+    let first = model.agent.exchanges[0]
+    let draft = AgentDraft(title: "新作", markdown: "新文章正文")
+    try expect(
+      first.artifacts.contains(.draft(draft)) && first.selection == "本句"
+        && first.artifacts.contains(.memory("用短句")) && model.agent.profile?.authorNotes == "",
+      "Typed outputs accompany the answer; the author controls long-term memory")
+    model.sendToAgent("继续之前的话题")
+    try await untilAgent("第二轮没有结束") {
+      model.agent.exchanges.last?.state == .completed && model.agent.exchanges.count == 2
+    }
+    let turns = await runtime.turns
+    try expect(
+      turns.count == 2 && !turns[0].resume && turns[1].resume
+        && turns[0].sessionID == turns[1].sessionID,
+      "Open-ended follow-up resumes the same native session")
+
+    model.rememberAgentNote("不存在的偏好")
+    model.rememberAgentNote("用短句")
+    model.rememberAgentNote("用短句")
+    try expect(
+      model.agent.profile?.authorNotes == "用短句",
+      "Only an actual proposal can become durable; adopting twice is idempotent")
+    model.sendToAgent("较慢的任务")
+    try await untilAgent("任务没有启动") { await runtime.turns.count == 3 }
+    let afterPreference = await runtime.turns.last!
+    try expect(
+      !afterPreference.resume && afterPreference.instructions.contains("用短句"),
+      "Changed profile rebuilds an existing native session to refresh its instructions")
+    model.selectArticle(other.id)
+    try expect(model.agent.exchanges.isEmpty, "A different paper opens its own thread")
+    model.sendToAgent("你知道怎样写吗")
+    try await untilAgent("另一稿没有收到回复") { model.agent.exchanges.last?.state == .completed }
+    let another = await runtime.turns.last!
+    try expect(
+      !another.resume && another.sessionID != turns[0].sessionID
+        && another.instructions.contains("用短句") && !another.prompt.contains("继续之前的话题"),
+      "The same personal assistant shares the author's preference while isolating manuscript histories"
+    )
+    model.selectArticle(original.id)
+    try await untilAgent("原稿任务的回复丢失") {
+      model.agent.exchanges.count == 3 && model.agent.exchanges.last?.state == .completed
+    }
+    let oldID = model.agent.profile!.id
+    model.stopAgentWork()
+
+    let replacement = TestWritingAgent(identifier: "second-backend")
+    let reopened = open(replacement)
+    reopened.selectArticle(original.id)
+    try expect(
+      reopened.agent.exchanges.count == 3 && reopened.agent.profile?.id == oldID,
+      "Reopening preserves a readable transcript, typed artifacts and author identity")
+    reopened.sendToAgent("回顾之前的资料")
+    try await untilAgent("换后端后无法续谈") {
+      reopened.agent.exchanges.last?.state == .completed && reopened.agent.exchanges.count == 4
+    }
+    let recovery = await replacement.turns.last!
+    try expect(
+      !recovery.resume && recovery.prompt.contains("继续之前的话题") && recovery.prompt.contains("新文章正文"),
+      "A fresh backend receives bounded conversation history and prior artifacts")
+
+    reopened.sendToAgent("失败后重试")
+    try await untilAgent("失败没有写回记录") {
+      if case .failed = reopened.agent.exchanges.last?.state { true } else { false }
+    }
+    reopened.retryAgentAction()
+    try await untilAgent("重试没有完成") {
+      reopened.agent.exchanges.last?.state == .completed && reopened.agent.exchanges.count == 5
+    }
+    reopened.sendToAgent("取消这次")
+    reopened.cancelAgentAction()
+    try expect(
+      reopened.agent.exchanges.last?.state == .interrupted,
+      "Cancelled request is distinct from a completed turn")
+
+    var checkpoints = 0
+    reopened.editorCheckpoint = {
+      checkpoints += 1
+      TestSupport.replaceText(reopened, block.id, "保存前的最后一句")
+    }
+    reopened.createAgentDraft(draft)
+    try await untilAgent("保存独立新稿失败") {
+      reopened.currentArticle?.id != original.id && reopened.currentSaveStatus == .saved
+    }
+    reopened.editorCheckpoint = nil
+    let savedID = reopened.currentArticle!.id
+    let reloaded = try WorkspaceStore(libraryAt: folder)
+    try expect(
+      checkpoints == 1
+        && reloaded.session(for: original.id)?.document.blocks[0].plainText == "保存前的最后一句"
+        && reloaded.session(for: savedID)?.document.blocks[0].plainText == "新文章正文",
+      "Both the checkpointed source and generated Markdown survive reopening")
+    reopened.selectArticle(original.id)
+    reopened.createAgentDraft(draft)
+    try expect(
+      reopened.currentArticle?.id == savedID && store.sessions.count == 3,
+      "Reopening an already saved artifact avoids duplicate files")
+    reopened.newArticle()
+    reopened.sendToAgent("空稿上的一般问题")
+    try await untilAgent("空稿委托没有完成") { reopened.agent.exchanges.last?.state == .completed }
+    let generalSession = await replacement.turns.last!.sessionID
+    reopened.stopAgentWork()
+    let reopenedAgain = open(replacement)
+    reopenedAgain.newArticle()
+    try expect(
+      reopenedAgain.agent.exchanges.last?.request == "空稿上的一般问题",
+      "General conversation survives blank sheets with different transient article IDs")
+    reopenedAgain.sendToAgent("继续一般问题")
+    try await untilAgent("通用线程没有恢复") { reopenedAgain.agent.exchanges.last?.state == .completed }
+    let generalFollowup = await replacement.turns.last!
+    try expect(
+      generalFollowup.sessionID == generalSession && generalFollowup.resume,
+      "A fresh blank sheet resumes the general agent session")
+    reopenedAgain.stopAgentWork()
+  }
+
+  @MainActor
+  private static func quietRevisionTracksTheCurrentManuscript() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let domain = UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let profiles = PersonalAgentProfileStore(
+      directory: folder.appendingPathComponent(".test-profile"))
+    var profile = try profiles.load()
+    profile.authorNotes = "尽量保留短句"
+    try profiles.save(profile)
+    let store = try WorkspaceStore(libraryAt: folder)
+    let body = DocumentBlock(text: .init(string: "最初的一句话"))
+    let source = Article(title: "原稿", blocks: [body, DocumentBlock(text: .init(string: "末尾的另一段"))])
+    let other = Article(title: "另一稿", blocks: [DocumentBlock(text: .init(string: "无须修改"))])
+    try store.insert(other)
+    try store.insert(source)
+    let runtime = TestWritingAgent()
+    func open(_ store: WorkspaceStore) -> WorkspaceViewModel {
+      WorkspaceViewModel(
+        store: store, reviewProvider: NoReviewProvider(), agentRuntime: runtime,
+        agentDelay: .milliseconds(45), agentPreferences: preferences, agentProfileStore: profiles)
+    }
+    let model = open(store)
+    model.newArticle()
+    try await Task.sleep(for: .milliseconds(120))
+    let emptyCount = await runtime.revisionTurns.count
+    try expect(
+      emptyCount == 0 && model.manuscriptRevision == nil, "An empty paper never dispatches work")
+    model.selectArticle(source.id)
+    model.composingInEditor = true
+    TestSupport.replaceText(model, body.id, "草")
+    TestSupport.replaceText(model, body.id, "仍在组字")
+    try await Task.sleep(for: .milliseconds(120))
+    let composingCount = await runtime.revisionTurns.count
+    try expect(
+      composingCount == 0 && model.manuscriptRevision == nil,
+      "Committed snapshots wait for the IME to finish")
+    model.composingInEditor = false
+    TestSupport.replaceText(model, body.id, "含含重复的第一段")
+    try await untilAgent("整稿修订没有完成") { model.manuscriptRevision != nil }
+    let first = model.manuscriptRevision!
+    let firstTurn = await runtime.revisionTurns.first!
+    let seen = await runtime.inspected
+    try expect(
+      seen == [["含含重复的第一段", "末尾的另一段"]] && !firstTurn.resume
+        && firstTurn.instructions.contains(profile.authorNotes),
+      "A single debounced turn reads the full latest manuscript with its author's preferences")
+    try expect(
+      first.sourceArticleID == source.id
+        && first.sourceRevisionID == model.currentArticle?.document.revisionID
+        && first.article.id == first.id && first.id != source.id && first.article.source == .ai
+        && model.currentArticle?.blocks.first?.plainText == "含含重复的第一段"
+        && first.article.blocks.first?.plainText == "经修订的首段" && !first.summary.isEmpty
+        && first.corrections.count == 1
+        && model.agent.exchanges.isEmpty && !model.state.inspectorVisible,
+      "A silent proposal preserves its revision and never writes into the source or conversation")
+    TestSupport.replaceText(model, body.id, "迟到的一段")
+    try expect(
+      model.manuscriptRevision == nil,
+      "Changing the revision withdraws the old candidate immediately")
+    try await untilAgent("迟到的后台任务没有启动") { await runtime.inspected.last?.first == "迟到的一段" }
+    model.selectArticle(other.id)
+    try await untilAgent("另一篇没有检查") { await runtime.inspected.last?.first == "无须修改" }
+    let archive = WritingConversationStore(library: store.libraryLocation)
+    try await untilAgent("空修订没有持久化") {
+      (try? archive.loadRevision(articleID: other.id, profileID: profile.id))?.revision.corrections
+        .isEmpty == true
+    }
+    try expect(
+      model.manuscriptRevision?.summary.isEmpty == false
+        && model.manuscriptRevision?.corrections.isEmpty == true
+        && model.manuscriptRevision?.article.blocks == other.blocks,
+      "An unchanged paper still has a completed content summary")
+    let otherTurn = await runtime.revisionTurns.last!
+    try expect(
+      otherTurn.sessionID != firstTurn.sessionID && !otherTurn.resume,
+      "Separate manuscripts have separate native revision sessions")
+    try await Task.sleep(for: .milliseconds(130))
+    let afterLateReply = try archive.loadRevision(articleID: source.id, profileID: profile.id)
+    try expect(
+      afterLateReply?.sourceRevisionID == first.sourceRevisionID
+        && model.manuscriptRevision?.sourceArticleID != source.id,
+      "A late completion after switching cannot replace either article's proposal")
+    let beforeRestart = await runtime.revisionTurns.count
+    model.selectArticle(source.id)
+    try await untilAgent("切回后没有重读取消的修订") { await runtime.revisionTurns.count > beforeRestart }
+    TestSupport.replaceText(model, body.id, "最新版的一段")
+    try await untilAgent("更新后的修订没有完成") {
+      model.manuscriptRevision?.sourceRevisionID == model.currentArticle?.document.revisionID
+    }
+    let latest = model.manuscriptRevision!
+    let resumed = await runtime.revisionTurns.last!
+    let reread = await runtime.inspected.last
+    try expect(
+      resumed.resume && resumed.sessionID == firstTurn.sessionID && reread == ["最新版的一段", "末尾的另一段"],
+      "A revision resumes its own session and reads even the paragraphs that did not change")
+    try await Task.sleep(for: .milliseconds(130))
+    try expect(
+      model.manuscriptRevision == latest,
+      "Late responses for this paper's earlier revisions cannot supersede the latest candidate")
+    model.sendToAgent("校对之外另谈一件事")
+    try await untilAgent("手动会话没有完成") { model.agent.exchanges.last?.state == .completed }
+    let chat = await runtime.turns.first!
+    try expect(
+      chat.sessionID != resumed.sessionID && chat.storage != resumed.storage,
+      "Chats are isolated from the private revision session")
+    try store.flush()
+    model.stopAgentWork()
+    let oldCount = await runtime.revisionTurns.count
+    let disk = try WorkspaceStore(libraryAt: folder)
+    let again = open(disk)
+    again.selectArticle(source.id)
+    try await untilAgent("重开时未恢复本版修订") { again.manuscriptRevision?.id == latest.id }
+    try expect(
+      again.manuscriptRevision == latest,
+      "The same proposal restores its exact generated document and revision identity")
+    again.selectArticle(other.id)
+    try await Task.sleep(for: .milliseconds(110))
+    again.selectArticle(source.id)
+    try await untilAgent("切回时未恢复修订") { again.manuscriptRevision?.id == latest.id }
+    again.saveManuscriptRevision(again.manuscriptRevision!)
+    try expect(
+      again.currentArticle?.id == source.id && again.isSavedManuscriptRevision(latest)
+        && disk.session(for: latest.id)?.document.blocks.first?.plainText == "经修订的首段",
+      "First save keeps the source selected and persists a separate document")
+    again.saveManuscriptRevision(again.manuscriptRevision!)
+    try await Task.sleep(for: .milliseconds(110))
+    let newCount = await runtime.revisionTurns.count
+    try expect(
+      again.currentArticle?.id == latest.id && again.manuscriptRevision == nil
+        && oldCount == newCount,
+      "Completed revisions and untouched copies do not trigger duplicate or recursive agent runs")
+    again.stopAgentWork()
+  }
+
+  @MainActor
+  private static func recoversWritingJournalAndKeepsUnreadableArchive() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try WorkspaceStore(libraryAt: root)
+    let profileStore = PersonalAgentProfileStore(directory: root.appendingPathComponent(".profile"))
+    let id = try profileStore.load().id
+    let disk = WritingConversationStore(library: store.libraryLocation)
+    var journal = WritingConversation()
+    journal.exchanges = [WritingExchange(request: "上次执行未结束", selection: nil)]
+    try disk.save(journal, thread: "general", profile: id)
+    let runtime = TestWritingAgent()
+    let first = WorkspaceViewModel(
+      store: store, reviewProvider: NoReviewProvider(), agentRuntime: runtime,
+      agentProfileStore: profileStore)
+    try expect(
+      first.agent.exchanges.first?.state == .interrupted,
+      "A journal left running by a terminated process reopens as interrupted")
+    first.retryAgentAction()
+    try await untilAgent("上次中断的委托没有恢复") { first.agent.exchanges.first?.state == .completed }
+    first.sendToAgent("原生会话遗失")
+    try await untilAgent("丢失原生历史后未能恢复") {
+      first.agent.exchanges.last?.state == .completed && first.agent.exchanges.count == 2
+    }
+    let native = await runtime.turns
+    try expect(
+      native.count == 3 && native[1].resume && !native[2].resume
+        && native[2].prompt.contains("上次执行未结束"),
+      "Only confirmed session loss can automatically rehydrate into a new runtime session")
+    first.stopAgentWork()
+
+    let archive = try disk.root(for: id).appendingPathComponent("general.json")
+    let invalid = Data("unreadable history".utf8)
+    try invalid.write(to: archive, options: .atomic)
+    let second = WorkspaceViewModel(
+      store: store, reviewProvider: NoReviewProvider(), agentRuntime: runtime,
+      agentProfileStore: profileStore)
+    try expect(
+      second.agent.historyError != nil && !second.sendToAgent("继续写"),
+      "An unreadable journal retains the unsent request for the user")
+    let unchanged = try Data(contentsOf: archive)
+    try expect(
+      unchanged == invalid, "Never replace an unreadable author archive with an empty thread")
+    second.stopAgentWork()
+  }
+
+  @MainActor
+  private static func untilAgent(_ failure: String, _ ready: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !(await ready()), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let passed = await ready()
+    try expect(passed, failure)
+  }
+
+  private actor TestWritingAgent: AgentRuntime {
+    nonisolated let identifier: String
+    private(set) var inspected: [[String]] = []
+    private(set) var revisionTurns: [AgentTurn] = []
+    private(set) var turns: [AgentTurn] = []
+    private var failedOnce = false
+    init(identifier: String = "test-writing") { self.identifier = identifier }
+    func run(_ turn: AgentTurn, tools: AgentToolbox) async throws -> String {
+      if tools.descriptors.contains(where: { $0.name == "propose_revision" }) {
+        var all: [[String: Any]] = []
+        var cursor: Int? = 0
+        while let page = cursor {
+          let text = try await tools.call(
+            "read_manuscript", arguments: ["cursor": .number(Double(page))])
+          let data = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+          all += data["blocks"] as! [[String: Any]]
+          cursor = data["next_cursor"] as? Int
+        }
+        let texts = all.compactMap { $0["text"] as? String }
+        let changes: [AgentJSON]
+        if texts.first == "无须修改" {
+          changes = []
+        } else {
+          changes = [
+            .object([
+              "block_id": .string(all[0]["block_id"] as! String),
+              "quote": .string(texts[0]), "replacement": .string("经修订的首段"),
+            ])
+          ]
+        }
+        _ = try await tools.call(
+          "propose_revision",
+          arguments: ["summary": .string("核对全文并整理首段。"), "corrections": .array(changes)])
+        inspected.append(texts)
+        revisionTurns.append(turn)
+        if texts.first == "迟到的一段" {
+          // Simulate a provider that finishes successfully despite cancellation.
+          await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.12) { continuation.resume() }
+          }
+        }
+        return "全文已复核。"
+      }
+      turns.append(turn)
+      if turn.resume && turn.prompt.hasSuffix("原生会话遗失") { throw AgentRuntimeError.sessionMissing }
+      if turn.prompt.hasSuffix("请记住偏好，并写篇新稿") {
+        _ = try await tools.call(
+          "propose_draft", arguments: ["title": .string("新作"), "markdown": .string("新文章正文")])
+        _ = try await tools.call("propose_memory", arguments: ["text": .string("用短句")])
+      } else if turn.prompt.hasSuffix("失败后重试"), !failedOnce {
+        failedOnce = true
+        throw TestFailure(message: "测试故障")
+      } else if turn.prompt.hasSuffix("较慢的任务") {
+        try await Task.sleep(for: .milliseconds(90))
+      }
+      return "本轮已答。"
+    }
   }
 
   @MainActor

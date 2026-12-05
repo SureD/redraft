@@ -11,11 +11,15 @@ final class WorkspaceViewModel: ObservableObject {
       {
         pendingProofreadingEdit = nil
         proofreadingApplyingID = nil
-        refreshProofreading()
+        refreshWritingAssistants()
       }
     }
   }
-  var composingInEditor = false
+  var composingInEditor = false {
+    didSet {
+      if oldValue != composingInEditor { refreshWritingAssistants() }
+    }
+  }
   var editorCheckpoint: (() async throws -> Void)?
   let exportMarkdown = PassthroughSubject<Void, Never>()
   let proofreadingEditRequested = PassthroughSubject<ProofreadingEdit, Never>()
@@ -25,6 +29,7 @@ final class WorkspaceViewModel: ObservableObject {
   let notionUnavailable: String?
   private let store: WorkspaceStore
   private let reviewProvider: any ReviewProviding
+  let agent: WritingAgentSession
   private let proofreading: ProofreadingSession
   private var pendingProofreadingEdit: ProofreadingEdit?
   private var subscriptions: Set<AnyCancellable> = []
@@ -39,19 +44,30 @@ final class WorkspaceViewModel: ObservableObject {
     proofreadingProvider: (any ProofreadingProviding)? = nil,
     proofreadingDelay: Duration = .milliseconds(750),
     publishingQueue: NotionPublishingQueue? = nil,
-    notionUnavailable: String? = nil
+    notionUnavailable: String? = nil,
+    agentRuntime: (any AgentRuntime)? = nil,
+    agentDelay: Duration = .seconds(8),
+    agentPreferences: UserDefaults = .standard,
+    agentProfileStore: PersonalAgentProfileStore? = nil,
+    agentExtensions: WritingAgentExtensions = .init()
   ) {
     self.store = store
     self.reviewProvider = reviewProvider
     self.publishingQueue = publishingQueue
     self.notionUnavailable = notionUnavailable
     proofreading = ProofreadingSession(provider: proofreadingProvider, delay: proofreadingDelay)
+    agent = WritingAgentSession(
+      runtime: agentRuntime, delay: agentDelay, preferences: agentPreferences,
+      library: store.libraryLocation, profileStore: agentProfileStore, extensions: agentExtensions)
     var state = WorkspaceState()
     state.selectedArticleID = store.sessions.first?.document.id
     self.state = state
     store.changes.sink { [weak self] _ in
       self?.reconcileState()
-      self?.refreshProofreading()
+      self?.refreshWritingAssistants()
+      self?.objectWillChange.send()
+    }.store(in: &subscriptions)
+    agent.objectWillChange.sink { [weak self] _ in
       self?.objectWillChange.send()
     }.store(in: &subscriptions)
     proofreading.objectWillChange.sink { [weak self] _ in
@@ -60,7 +76,7 @@ final class WorkspaceViewModel: ObservableObject {
     publishingQueue?.objectWillChange.sink { [weak self] _ in
       self?.objectWillChange.send()
     }.store(in: &subscriptions)
-    refreshProofreading()
+    refreshWritingAssistants()
   }
 
   convenience init(
@@ -225,9 +241,100 @@ final class WorkspaceViewModel: ObservableObject {
     if !applied { showNotice("未能应用这条建议，请查看当前正文后重试。") }
   }
 
-  private func refreshProofreading() {
-    let shouldRead = state.section == .articles && !isEditorLocked
-    proofreading.update(shouldRead ? currentSession?.document : nil)
+  private func refreshWritingAssistants() {
+    let article = state.section == .articles ? currentSession?.document : nil
+    proofreading.update(isEditorLocked ? nil : article)
+    // An untouched sheet has no durable article ID. Keep its conversation in the
+    // manuscript folder's general thread so reopening a fresh sheet can resume it.
+    agent.update(currentSaveStatus == .empty ? nil : article, isComposing: composingInEditor)
+  }
+
+  func stopAgentWork() { agent.stop() }
+  func setAgentBackgroundEnabled(_ enabled: Bool) { agent.setBackgroundEnabled(enabled) }
+  var agentLocatedBlockID: UUID? { agent.locatedBlockID }
+  func selectAgentFinding(_ finding: AgentFinding) { agent.locate(finding) }
+
+  var manuscriptRevision: ManuscriptRevisionPreview? { agent.manuscriptRevision }
+
+  func isSavedManuscriptRevision(_ preview: ManuscriptRevisionPreview) -> Bool {
+    guard store.session(for: preview.id) != nil else { return false }
+    return store.libraryLocation == nil || store.saveStatus(for: preview.id) == .saved
+  }
+
+  func saveManuscriptRevision(_ preview: ManuscriptRevisionPreview) {
+    navigateFromEditor {
+      guard self.state.section == .articles, !self.composingInEditor,
+        let active = self.manuscriptRevision, active.id == preview.id,
+        self.currentArticle?.id == preview.sourceArticleID,
+        self.currentSession?.document.revisionID == preview.sourceRevisionID
+      else {
+        self.showNotice("原稿已有更新，请从菜单打开这篇稿件的新修订。")
+        return
+      }
+      guard !active.corrections.isEmpty else { return }
+      do {
+        if self.isSavedManuscriptRevision(active) {
+          self.state.articleQuery = ""
+          self.selectArticle(active.id)
+        } else {
+          if self.store.session(for: active.id) == nil {
+            try self.store.insert(active.article)
+          }
+          try self.store.flush()
+        }
+      } catch { self.report(error) }
+    }
+  }
+
+  var agentSelectedText: String? {
+    guard !composingInEditor, let block = selectedBlock, block.kind == .text,
+      state.selectedRange.length > 0,
+      let range = try? block.text.range(forUTF16: state.selectedRange)
+    else { return nil }
+    return String(block.text.string[range])
+  }
+
+  @discardableResult
+  func sendToAgent(_ prompt: String, selection: String? = nil) -> Bool {
+    agent.send(prompt, selection: selection, checkpoint: checkpointForAgent)
+  }
+
+  private func checkpointForAgent() async throws {
+    if !isEditorLocked { try await confirmEditorChanges() }
+  }
+
+  func retryAgentAction() { agent.retry(checkpoint: checkpointForAgent) }
+  func cancelAgentAction() { agent.cancelCurrent() }
+  func retryAgentHistory() { agent.retryHistory() }
+  func rememberAgentNote(_ note: String) { agent.remember(note) }
+
+  @discardableResult
+  func saveAgentProfile(_ profile: PersonalAgentProfile) -> Bool { agent.saveProfile(profile) }
+
+  func savedAgentDraftID(_ draft: AgentDraft) -> UUID? {
+    guard let id = try? agent.draftID(draft, reserve: false), store.session(for: id) != nil else {
+      return nil
+    }
+    return id
+  }
+
+  func createAgentDraft(_ draft: AgentDraft) {
+    navigateFromEditor {
+      do {
+        guard let id = try self.agent.draftID(draft, reserve: true) else { return }
+        if self.store.session(for: id) == nil {
+          var document = try MarkdownDocumentCodec.decode(
+            draft.markdown, fallbackTitle: draft.title
+          ) { _ in nil }
+          document.id = id
+          document.source = .ai
+          try self.store.insert(document)
+        }
+        self.state.articleQuery = ""
+        self.selectArticle(id)
+        try self.store.flush()
+      } catch { self.report(error) }
+    }
   }
 
   var notice: String? {
@@ -628,8 +735,10 @@ final class WorkspaceViewModel: ObservableObject {
 
   private func clearSelection() {
     composingInEditor = false
-    state.inspectorVisible = false
-    state.inspectorTab = .marks
+    if state.inspectorTab != .assistant {
+      state.inspectorVisible = false
+      state.inspectorTab = .marks
+    }
     state.selectedBlockID = nil
     state.selectedRange = NSRange(location: 0, length: 0)
     state.selectedChangeID = nil

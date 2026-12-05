@@ -3,24 +3,40 @@ import SwiftUI
 
 struct InspectorView: View {
   @ObservedObject var model: WorkspaceViewModel
+  @State private var editingProfile = false
 
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 4) {
-        tab(.marks, label: "范围", title: "批注范围") { model.state.inspectorTab = .marks }
-        tab(
-          .annotations, label: "本轮", title: "本轮批注", enabled: model.currentArticle?.phase == .ready
-        ) {
-          model.enterReview()
+        if model.state.inspectorTab == .assistant {
+          Text(title)
+            .lineLimit(1)
+            .font(.system(size: 15, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+        } else {
+          tab(.marks, label: "范围", title: "批注范围") { model.state.inspectorTab = .marks }
+          tab(
+            .annotations, label: "本轮", title: "本轮批注", enabled: model.currentArticle?.phase == .ready
+          ) {
+            model.enterReview()
+          }
+          tab(.provenance, label: "轨迹", title: "段落轨迹", action: model.showProvenance)
         }
-        tab(.provenance, label: "轨迹", title: "段落轨迹", action: model.showProvenance)
         Spacer(minLength: 0)
+        if model.state.inspectorTab == .assistant {
+          ToolbarIcon(title: "助手设置", symbol: "slider.horizontal.3") {
+            editingProfile = true
+          }
+          .disabled(model.agent.profile == nil)
+        }
       }
       .padding(.horizontal, WorkspaceLayout.toolbarInset)
       .frame(height: WorkspaceLayout.toolbarHeight)
       WorkspaceLayout.toolbarDivider
       if let article = model.currentArticle {
         switch model.state.inspectorTab {
+        case .assistant:
+          WritingAgentPanel(model: model).id(article.id)
         case .annotations:
           AnnotationPanel(model: model, article: article)
         case .provenance:
@@ -40,6 +56,12 @@ struct InspectorView: View {
     .background(PaperTheme.reviewSurface)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
+    .sheet(isPresented: $editingProfile) {
+      if let profile = model.agent.profile {
+        AgentProfileEditor(
+          model: model, profile: profile, automaticRevisionEnabled: model.agent.backgroundEnabled)
+      }
+    }
   }
 
   private func tab(
@@ -63,6 +85,7 @@ struct InspectorView: View {
 
   private var title: String {
     switch model.state.inspectorTab {
+    case .assistant: "Draft 助手"
     case .marks: "批注范围"
     case .annotations: "本轮批注"
     case .provenance: "段落轨迹"

@@ -19,9 +19,10 @@ def git_output(*args):
 
 
 def review_files():
-    paths = [ROOT / "project.yml", ROOT / "design.md", ROOT / "technical.md"]
+    paths = [ROOT / "project.yml", ROOT / "design.md", ROOT / "technical.md", ROOT / "docs/personal-agent.md"]
     for directory in (ROOT / "App", ROOT / "Packages", ROOT / "Tests"):
         paths.extend(path for path in directory.rglob("*.swift") if ".build" not in path.parts)
+    paths.extend((ROOT / "App").rglob("*.mjs"))
     editor = ROOT / "WebEditor"
     paths.extend((editor / "src").glob("**/*"))
     paths.extend((editor / "test").glob("**/*"))
@@ -90,7 +91,7 @@ def build_data(manifest):
         "reviewStale": digest != manifest.pop("reviewedSourceHash"),
         "sourceHash": digest,
         "dirty": bool(
-            git_output("status", "--porcelain", "--", "App", "Packages", "Tests", "WebEditor", "project.yml", "design.md", "technical.md")
+            git_output("status", "--porcelain", "--", "App", "Packages", "Tests", "WebEditor", "project.yml", "design.md", "technical.md", "docs/personal-agent.md")
         ),
     }
     manifest["sources"] = sources

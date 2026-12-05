@@ -4,6 +4,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
   @ObservedObject var model: WorkspaceViewModel
+  @State private var revisionToRead: ManuscriptRevisionPreview?
 
   var body: some View {
     HStack(spacing: 0) {
@@ -29,6 +30,9 @@ struct WorkspaceView: View {
     .background(PaperTheme.paper.ignoresSafeArea())
     .background(WindowAppearance())
     .sheet(item: $model.state.sheet) { sheet in WorkspaceSheetView(model: model, sheet: sheet) }
+    .sheet(item: $revisionToRead) { preview in
+      ManuscriptRevisionSheet(model: model, preview: preview)
+    }
   }
 
   private var columnDivider: some View {
@@ -87,9 +91,18 @@ struct WorkspaceView: View {
     model.state.sidebarVisible && !inspectorVisible
   }
 
+  private var assistantVisible: Bool {
+    inspectorVisible && model.state.inspectorTab == .assistant
+  }
+
   private var windowToolbar: some View {
     HStack(spacing: 8) {
-      if inspectorVisible {
+      if assistantVisible {
+        ToolbarIcon(title: "返回文档列表", symbol: "sidebar.left") {
+          model.state.inspectorVisible = false
+          model.state.sidebarVisible = true
+        }
+      } else if inspectorVisible {
         ToolbarIcon(title: "关闭审阅", symbol: "chevron.left", text: "关闭审阅") {
           model.state.inspectorVisible = false
         }
@@ -107,7 +120,7 @@ struct WorkspaceView: View {
         }
       }
       Spacer(minLength: 8)
-      if !inspectorVisible, model.state.section == .articles {
+      if !inspectorVisible || assistantVisible, model.state.section == .articles {
         switch model.currentArticle?.phase {
         case .ready:
           ToolbarIcon(
@@ -118,6 +131,9 @@ struct WorkspaceView: View {
         default:
           EmptyView()
         }
+      }
+      if model.state.section == .articles, model.currentArticle != nil {
+        assistantButton
       }
       if let status = model.currentSaveStatus, status != .empty {
         saveStatusButton(status)
@@ -130,6 +146,20 @@ struct WorkspaceView: View {
     .padding(.horizontal, WorkspaceLayout.toolbarInset)
     .frame(height: WorkspaceLayout.toolbarHeight)
     .background(PaperTheme.paper)
+  }
+
+  private var assistantButton: some View {
+    ToolbarIcon(
+      title: assistantVisible ? "收起 Draft 助手" : "打开 Draft 助手",
+      symbol: "bubble.left", text: "Draft 助手", selected: assistantVisible
+    ) {
+      if assistantVisible {
+        model.state.inspectorVisible = false
+      } else {
+        model.state.inspectorTab = .assistant
+        model.state.inspectorVisible = true
+      }
+    }
   }
 
   private func saveStatusButton(_ status: LibrarySaveStatus) -> some View {
@@ -176,6 +206,10 @@ struct WorkspaceView: View {
   private var moreMenu: some View {
     Menu {
       if let article = model.currentArticle, model.state.section == .articles {
+        if let preview = model.manuscriptRevision {
+          Button("查看修订稿…") { revisionToRead = preview }
+          Divider()
+        }
         if article.phase == .ready {
           Button("查看本轮批注", action: model.enterReview)
         }
@@ -184,7 +218,7 @@ struct WorkspaceView: View {
         Button("批注范围", action: model.showReviewScope)
         Button("段落轨迹", action: model.showProvenance).disabled(model.selectedBlock == nil)
         Divider()
-        Button("复制摘录给 Agent", action: model.copyExcerptForAgent)
+        Button("复制段落摘录", action: model.copyExcerptForAgent)
           .disabled(model.agentExcerpt == nil)
         Button("导出 Markdown 和附件…") { model.exportMarkdown.send() }
         Divider()

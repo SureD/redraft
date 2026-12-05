@@ -81,6 +81,7 @@ struct BlockNoteEditor: NSViewRepresentable {
     private var base: Article?
     private var editable: Bool?
     private var highlighted: UUID?
+    private var lastAgentLocationRequest = 0
     private var lastFocusRequest = 0
     private var exportSubscription: AnyCancellable?
     private var proofreadingSubscription: AnyCancellable?
@@ -307,8 +308,15 @@ struct BlockNoteEditor: NSViewRepresentable {
         // Title, marks and review decisions change outside the editor, without changing its undo history.
         base = article
       }
-      let highlight = model.state.inspectorVisible ? model.state.selectedBlockID : nil
-      if editable != canWrite || highlighted != highlight {
+      let targetedBlock =
+        model.state.inspectorTab == .assistant
+        ? model.agentLocatedBlockID : model.state.selectedBlockID
+      let highlight = model.state.inspectorVisible ? targetedBlock : nil
+      let reveal =
+        model.state.inspectorVisible && model.state.inspectorTab == .assistant
+        && highlight != nil && lastAgentLocationRequest != model.agent.locationRequest
+      lastAgentLocationRequest = model.agent.locationRequest
+      if editable != canWrite || highlighted != highlight || reveal {
         editable = canWrite
         highlighted = highlight
         call(
@@ -316,6 +324,7 @@ struct BlockNoteEditor: NSViewRepresentable {
           [
             "payload": [
               "editable": canWrite,
+              "reveal": reveal,
               "highlight": highlight?.uuidString.lowercased() as Any? ?? NSNull(),
             ]
           ])

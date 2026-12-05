@@ -1,6 +1,6 @@
 # Redraft
 
-Redraft 是一款原生 macOS Markdown 写作编辑器。左侧是当前稿件文件夹的文档列表，右侧是可专注写作的稿纸。
+Redraft 是一款原生 macOS Markdown 写作编辑器。打开就能写，作者可以按需请自己的个人助手读稿、查资料或一起推敲想法。
 
 ## 运行 Swift 原型
 
@@ -14,9 +14,23 @@ Redraft 是一款原生 macOS Markdown 写作编辑器。左侧是当前稿件�
 - `WorkspaceStore` 持有文章会话集合和改写范例；`WorkspaceViewModel` 观察 Store，计算只读 `ArticleViewState`、筛选结果与统计。`WorkspaceState` 只保存当前窗口的选择、搜索、侧栏与弹窗草稿，不再复制正文。
 - `BlockNoteDocument` 在编辑页结构与带 ID 的 Core 文档之间转换。正文、附件和批注决策由文章会话负责；只有明确选择的新稿或外部正文更新才会重建编辑页。
 - 生产启动不填充示例稿。演示文章、插画和改稿规则在 `App/Preview` 中供注入与测试。
-- 写作窗口跟随系统深浅色，窄窗仍可在左侧找稿。独立助手界面、外部 Agent 会话接入和自动归类属于后续工作。
+- 写作窗口跟随系统深浅色，窄窗仍可在左侧找稿。工具栏的「Draft 助手」打开当前文章的对话。
 
 [开发流程](devflow.md)
+
+## 使用 Draft 助手
+
+平时直接写。停笔后助手会读已提交的稿件，修正明确的语病、错字和重复表达，并给出简短的内容摘要。修订稿准备好后，从「更多 → 查看修订稿」打开，读完整正文和摘要，决定是否另存为一篇新文章。可以在助手设置里开关「自动生成修订稿」。
+
+打开「Draft 助手」，在「助手设置」里为它命名，并写下职责和长期协作约定。你也可以直接提出要求，例如“第一次来这里的读者能看懂这个开头吗？”。需要时引用选段，在同一篇稿里追问。对话中提出的行文意见可定位原段，资料可打开来源。
+
+同一位助手跨稿件和稿库使用。对话中的记忆提议由作者点「记住」后进入长期约定，之后可以编辑和删除。读稿和对话各有工作会话，沿用这份约定。本机个人配置在 `~/Library/Application Support/Redraft/Personal Agent/profile.json`，各篇对话、最新修订和原生会话记录随当前文件夹的 `.redraft/agent/` 保存。
+
+### 安装助手运行环境
+
+首个后端是 DeepSeek Harness。使用 Node.js 24.9 或更高版本，运行 `make dsh-install` 安装已验证的版本。App 使用 DSH 的 SDK profile 和 MCP 工具发现。推理由该 profile 配置的模型提供商完成。安装后的 SDK 须有可用的模型线路与凭证。用 `REDRAFT_DSH_PATH` 可指定 CLI，`REDRAFT_DSH_PROVIDER` 和 `REDRAFT_DSH_MODEL` 可指定已配置线路中的模型。应用优先使用显式 `DSH_HOME`，其次是存在 `cordis.patch.yml` 的 Redraft 专属目录 `~/Library/Application Support/Redraft/DSH/home/`，最后沿用 DSH 默认位置。 [官方 SDK profile](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/sdk-app)
+
+作为开发者，可以在内核中注册其他上下文与工具，或替换执行后端。设计与扩展示例见[个人 Agent 架构](docs/personal-agent.md)。
 
 ## 稿件文件夹
 
@@ -46,6 +60,8 @@ open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
 | `WebEditor/src/editor.tsx` 与 `App/Editor/BlockNoteEditor.swift` | 整篇编辑器、组字与原生提交 |
 | `Packages/RedraftCore/Sources/RedraftCore/BlockNoteDocument.swift` | 块树与现有文字、图片、表格及其身份之间的转换 |
 | `App/Models/WorkspaceStore.swift` 与 `App/Models/MarkdownFolderLibrary.swift` | 文章会话及改写范例的所有者，加载和保存 Markdown 文件夹 |
+| `Packages/PersonalAgentKit/` | 可单独使用的个人身份、上下文注册、能力注册与运行时契约 |
+| `App/Agent/` 与 `App/Models/WritingAgentSession.swift` | 写作领域装配、会话及产物、DSH SDK 和 MCP 工具回调 |
 | `App/Notion/` | 目标页授权、Notion 归档和本机发送队列 |
 | `App/Models/WorkspaceState.swift` | 窗口交互状态，不存文章正文 |
 | `App/Models/ProofreadingSession.swift` 与 `App/Review/ProofreadingProvider.swift` | 后台检查当前段落，过滤已过期的建议，调用本机模型或基础规则 |
@@ -65,16 +81,29 @@ open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
 | `make project` | 从 `project.yml` 生成 `Redraft.xcodeproj`，可用 Xcode 打开 |
 | `make build` | 生成工程并构建 Debug 版 App |
 | `make run` | 构建并打开 Redraft 窗口 |
+| `make release` | 构建本机 Release 版到 `.build/release/Redraft.app` |
 | `make architecture` | 更新可离线打开的架构页面 |
 | `make monitor` | 启动本机需求运行看板，查看 Agent 分工、待决策事项和验收记录 |
 | `make test` | 验证 Core 文档不变量、版本与审阅状态、异步取消和过期结果隔离 |
 | `make test-ui` | 验证注入数据、共享会话、过期润色建议的隔离、批注阅读与成稿 |
 | `make test-editor` | 在真实 WKWebView 中验证首焦点、编辑、组字、润色应用与撤销、图表和 Markdown 导出 |
 | `npm --prefix WebEditor test` | 对打包资源运行浏览器交互测试，需要先 `make web-editor`，以及本机安装的 Chrome 或环境变量 `REDRAFT_CHROME` 指定的 Chromium |
+| `make test-dsh` | 验证 DSH 运行时、跨回合恢复和工具调用 |
+| `make test-agent` | 验证个人配置、上下文分页与工具产物的权限范围 |
 | `make test-library` | 在临时稿件文件夹验证文件保存、关闭重开及旧稿迁移 |
 | `make test-notion` | 通过模拟服务验证发送、重试和去重 |
 | `make snapshots` | 渲染真实原生视图，输出写作、文章库和批注的深浅色与窄窗截图到 `.build/ui-snapshots` |
 | `make lint` | 按随 Xcode 提供的 swift-format 默认规范检查全部 Swift 源码 |
+
+### 构建本机 Release
+
+开发完成后，先退出已打开的 Redraft，再在仓库根目录运行以下命令。也可以运行 `make release`，随后在 Finder 中打开生成的 App。
+
+```sh
+./scripts/build-release.sh --open
+```
+
+脚本按锁文件构建编辑器，使用 Xcode 的 Release 配置编译，并检查 App 签名和资源。验证成功后更新 `.build/release/Redraft.app`，构建或检查失败时保留上一次产物。这个 App 使用本机签名，适合在开发机上反复体验。Draft 助手使用本机配置的模型服务，首次使用前请完成上面的「安装助手运行环境」。
 
 [产品规划](design.md) · [技术讨论](technical.md) · [架构视图](architecture.html) · [开发流程](devflow.md) · [开发日志](devlog/README.md)
 

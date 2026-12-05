@@ -67,7 +67,8 @@ select { height: 33px; padding: 4px 28px 4px 10px; border: 1px solid var(--line)
 .board { min-width: 580px; height: 590px; position: relative; isolation: isolate; }
 .group { position: absolute; top: 24px; bottom: 23px; border-radius: 13px; background: var(--group); z-index: -2; }
 .group-app { left: 2%; width: 21%; }
-.group-core { left: 26%; width: 47%; }
+.group-agent { left: 26%; width: 47%; bottom: 69%; }
+.group-core { left: 26%; width: 47%; top: 33%; }
 .group-adapters { left: 76%; width: 22%; }
 .group-label { position: absolute; top: 15px; left: 15px; color: var(--secondary); font-size: 11px; letter-spacing: .5px; font-weight: 600; }
 .links { position: absolute; width: 100%; height: 100%; top: 0; left: 0; overflow: visible; pointer-events: none; z-index: -1; }
@@ -180,7 +181,7 @@ dialog::backdrop { background: #0000003d; backdrop-filter: blur(5px); }
       <section class="module-panel" id="implementation-panel" aria-label="实现状态" hidden><div id="implementation-list"></div><p class="list-empty" id="implementation-empty" hidden>没有匹配的模块</p></section>
       <section class="graph-panel" id="graph-panel" aria-label="模块依赖图" hidden>
         <div class="graph-header"><div class="package"><strong id="package-from"></strong><span class="arrow">→</span><strong id="package-to"></strong><small>包依赖</small></div><label class="edge-switch"><input id="show-planned" type="checkbox" checked>显示设计依赖</label></div>
-        <div class="graph-scroll"><div class="board" id="board"><div class="group group-app"><span class="group-label">APP · 客户端</span></div><div class="group group-core"><span class="group-label">REDRAFT CORE · 核心</span></div><div class="group group-adapters"><span class="group-label">APP · 适配器</span></div><svg class="links" id="links" aria-hidden="true"></svg><div class="empty-graph" id="empty-graph" hidden>没有匹配的模块</div></div></div>
+        <div class="graph-scroll"><div class="board" id="board"><div class="group group-app"><span class="group-label">APP · 客户端</span></div><div class="group group-agent"><span class="group-label">PERSONAL AGENT KIT · 助手内核</span></div><div class="group group-core"><span class="group-label">REDRAFT CORE · 核心</span></div><div class="group group-adapters"><span class="group-label">APP · 适配器</span></div><svg class="links" id="links" aria-hidden="true"></svg><div class="empty-graph" id="empty-graph" hidden>没有匹配的模块</div></div></div>
         <div class="graph-footer"><div class="legend"><span><i class="line-sample" aria-hidden="true"></i>代码引用</span><span><i class="line-sample dashed" aria-hidden="true"></i>设计依赖</span></div><span class="scroll-hint">左右滑动查看完整架构</span><span>箭头指向被依赖模块</span></div>
       </section>
     </div>
@@ -198,7 +199,7 @@ dialog::backdrop { background: #0000003d; backdrop-filter: blur(5px); }
   const $ = id => document.getElementById(id);
   const state = { selected: data.nodes[0]?.id, view: 'definitions', query: '', status: 'all', planned: true };
   const statusNames = { scaffold: '应用骨架', partial: '部分实现', interface: '接口已定义', planned: '待实现', implemented: '已实现' };
-  const layerNames = { app: 'App / 客户端', core: 'RedraftCore / 核心', adapters: 'App / 外部适配器' };
+  const layerNames = { app: 'App / 客户端', agent: 'PersonalAgentKit / 助手内核', core: 'RedraftCore / 核心', adapters: 'App / 外部适配器' };
   const nodeByID = new Map(data.nodes.map(node => [node.id, node]));
   function moduleFromURL() { return new URLSearchParams(location.hash.slice(1)).get('module'); }
   if (nodeByID.has(moduleFromURL())) state.selected = moduleFromURL();
@@ -207,7 +208,12 @@ dialog::backdrop { background: #0000003d; backdrop-filter: blur(5px); }
     $('monitor-link').href = '/';
     $('monitor-start').hidden = true;
   }
-  const positions = { app: [3.7, 13], editor: [3.7, 41], session: [28, 13], document: [28, 41], diff: [28, 73], rewrite: [52, 41], storage: [52, 73], ai: [78, 41], library: [78, 73] };
+  const positions = {
+    app: [3.7, 13], workspace: [3.7, 43], editor: [3.7, 74],
+    'personal-agent': [40.7, 13],
+    session: [28, 42], document: [28, 61], diff: [28, 80], rewrite: [52, 42], storage: [52, 80],
+    ai: [78, 13], library: [78, 61], notion: [78, 80],
+  };
   const nodeElements = new Map();
   const svgNS = 'http://www.w3.org/2000/svg';
 
@@ -234,11 +240,11 @@ dialog::backdrop { background: #0000003d; backdrop-filter: blur(5px); }
     return ids;
   }
   function buildNodes() {
-    data.nodes.forEach((node, index) => {
+    data.nodes.forEach(node => {
       const button = element('button', 'node');
       button.type = 'button';
       button.dataset.node = node.id;
-      const position = positions[node.id] || [3.7 + (index % 4) * 24, 13 + Math.floor(index / 4) * 28];
+      const position = positions[node.id];
       button.style.left = position[0] + '%';
       button.style.top = position[1] + '%';
       button.setAttribute('aria-label', `${node.title}，${statusNames[node.status] || node.status}`);
@@ -257,14 +263,23 @@ dialog::backdrop { background: #0000003d; backdrop-filter: blur(5px); }
     const source = nodeElements.get(edge.from), target = nodeElements.get(edge.to);
     const dx = target.offsetLeft - source.offsetLeft;
     const dy = target.offsetTop - source.offsetTop;
+    const corridor = {
+      'app:ai': .10, 'app:rewrite': .31, 'workspace:library': .58,
+      'workspace:notion': .76, 'notion:document': .765,
+    }[edge.from + ':' + edge.to];
+    if (corridor !== undefined) {
+      const right = dx > 0, step = right ? 1 : -1;
+      const a = anchor(edge.from, right ? 'right' : 'left'), b = anchor(edge.to, right ? 'left' : 'right');
+      const laneY = $('board').clientHeight * corridor;
+      return `M ${a.x} ${a.y} h ${step * 10} V ${laneY} H ${b.x - step * 10} V ${b.y} H ${b.x - step * 2}`;
+    }
     if (edge.from === 'document' && edge.to === 'storage') {
-      const a = anchor(edge.from, 'bottom'), b = anchor(edge.to, 'left');
-      const routeY = a.y + Math.max(24, (b.y - a.y) * .49);
-      return `M ${a.x} ${a.y} V ${routeY} Q ${a.x} ${routeY + 10} ${a.x + 10} ${routeY + 10} H ${b.x - 22} Q ${b.x - 12} ${routeY + 10} ${b.x - 12} ${routeY + 20} V ${b.y - 10} Q ${b.x - 12} ${b.y} ${b.x - 2} ${b.y}`;
+      const a = anchor(edge.from, 'right'), b = anchor(edge.to, 'left');
+      return `M ${a.x} ${a.y} H ${(a.x + b.x) / 2} V ${b.y} H ${b.x - 2}`;
     }
     if (Math.abs(dx) < 20) {
       const a = anchor(edge.from, dy >= 0 ? 'bottom' : 'top'), b = anchor(edge.to, dy >= 0 ? 'top' : 'bottom');
-      if (edge.from === 'session' && edge.to === 'diff') {
+      if ((edge.from === 'session' && edge.to === 'diff') || (edge.from === 'app' && edge.to === 'editor')) {
         const outsideX = source.offsetLeft - 10;
         return `M ${a.x} ${a.y} V ${a.y + 15} H ${outsideX} V ${b.y - 14} H ${b.x} V ${b.y - 2}`;
       }

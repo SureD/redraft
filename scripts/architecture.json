@@ -1,10 +1,10 @@
 {
-  "reviewedAt": "2026-11-29",
-  "reviewedSourceHash": "9dc5f27926bc5565e9e94e0add10d3cd577ea0e75dbba859ef39620d3104ac69",
+  "reviewedAt": "2026-12-05",
+  "reviewedSourceHash": "d1cce48cbf1b0fdda718159bac85a185c4e6a72be2533d58aec412232670ccc7",
   "packageDependency": {
     "from": "App",
-    "to": "RedraftCore",
-    "evidence": "project.yml 声明本地包依赖；App 直接消费 Core 结构化文档、ArticleSession 与改稿协议。"
+    "to": "PersonalAgentKit · RedraftCore",
+    "evidence": "project.yml 为 App 声明 PersonalAgentKit 和 RedraftCore 两个本地包。PersonalAgentKit 的包清单独立于稿件模型和 DSH。"
   },
   "nodes": [
     {
@@ -13,7 +13,7 @@
       "subtitle": "RedraftApp",
       "layer": "app",
       "status": "implemented",
-      "summary": "SwiftUI 打开作者选定的 Markdown 文件夹，协调编辑器保存、旧稿迁移与 Notion 队列。",
+      "summary": "SwiftUI 打开稿件文件夹，将 DSH 执行后端和 Notion 队列注入窗口。切换文件夹和正常退出时结束旧工作区的任务。",
       "files": [
         "App/RedraftApp.swift",
         "App/Platform/LibraryWindowCloseGuard.swift",
@@ -26,7 +26,8 @@
       "done": [
         "首次选择写作文件夹，重开时读取该目录，显示目录打开失败和重试",
         "失焦写入已提交稿件，关闭窗口和退出先确认正文；切换前先保存当前文件夹",
-        "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标"
+        "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标",
+        "向生产工作区注入 DSH SDK 运行时，切换文件夹和退出时结束旧会话的执行"
       ],
       "next": [],
       "evidence": [
@@ -41,6 +42,10 @@
         {
           "file": "project.yml",
           "needle": "path: WebEditor/dist"
+        },
+        {
+          "file": "App/RedraftApp.swift",
+          "needle": "agentRuntime: DSHAgentRuntime()"
         }
       ],
       "definition": "创建应用窗口，装配编辑界面和运行所需的服务。"
@@ -51,7 +56,7 @@
       "subtitle": "BlockNote · WebKit · SwiftUI",
       "layer": "app",
       "status": "partial",
-      "summary": "原生标题与 BlockNote 正文共用一列。WebKit 保持输入、选区与撤销，审阅与历史通过独立模式打开。",
+      "summary": "原生标题与 BlockNote 正文共用稿纸。修订完成后，作者从现有菜单打开包含完整修订、内容摘要与原句对照的预览，再决定是否另存。",
       "files": [
         "App/Editor/WritingView.swift",
         "App/Editor/BlockNoteEditor.swift",
@@ -73,7 +78,10 @@
         "App/Platform/RichTextBridge.swift",
         "Tests/EditorInteractionTests.swift",
         "WebEditor/test/editor.test.mjs",
-        "Tests/NativeUISnapshots.swift"
+        "Tests/NativeUISnapshots.swift",
+        "App/Review/WritingAgentPanel.swift",
+        "App/Review/AgentProfileEditor.swift",
+        "App/Review/ManuscriptRevisionSheet.swift"
       ],
       "symbols": [
         "WritingView",
@@ -81,7 +89,10 @@
         "EditorImages",
         "WritingSession",
         "AnnotationPanel",
-        "BlockTrailPanel"
+        "BlockTrailPanel",
+        "WritingAgentPanel",
+        "AgentProfileEditor",
+        "ManuscriptRevisionSheet"
       ],
       "done": [
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴、斜杠菜单和整篇撤销",
@@ -89,7 +100,9 @@
         "切换稿件、新建、保存和导出时确认 WebKit 提交版本，等待组字确认并提示仍在进行的输入或图片导入",
         "本地资源加载和图片导入，正文中的图片引用使用资源标识",
         "标题、正文及图表共用栏线，深浅色和两种滚动条下保持相同边距",
-        "主动进入审阅时高亮对应块，已有整轮批注可单独成稿"
+        "主动进入审阅时高亮对应块，已有整轮批注可单独成稿",
+        "稿纸保持清爽，修订完成后从「更多」打开预览，另存副本后可继续写原稿。",
+        "工具栏和侧栏使用「Draft 助手」。在当前稿件的对话中可以引用选段、追问和确认长期约定。"
       ],
       "next": [
         "实机验证系统拼音候选窗的确认和取消",
@@ -111,17 +124,37 @@
         {
           "file": "App/Editor/EditorImages.swift",
           "needle": "func stage("
+        },
+        {
+          "file": "App/Review/WritingAgentPanel.swift",
+          "needle": "struct WritingAgentPanel: View"
+        },
+        {
+          "file": "App/Workspace/WorkspaceView.swift",
+          "needle": "private var assistantButton:"
+        },
+        {
+          "file": "App/Review/WritingAgentPanel.swift",
+          "needle": "model.sendToAgent("
+        },
+        {
+          "file": "App/Review/AgentProfileEditor.swift",
+          "needle": "struct AgentProfileEditor: View"
+        },
+        {
+          "file": "App/Review/ManuscriptRevisionSheet.swift",
+          "needle": "struct ManuscriptRevisionSheet: View"
         }
       ],
       "definition": "承接正文输入与段落选择，展示稿件和修改差异。"
     },
     {
       "id": "workspace",
-      "title": "窗口状态与只读投影",
-      "subtitle": "WorkspaceViewModel · MVVM",
+      "title": "写作工作区",
+      "subtitle": "WorkspaceViewModel · WritingAgentSession",
       "layer": "app",
       "status": "implemented",
-      "summary": "Store 连接会话和本机稿库。ViewModel 处理整篇正文提交、段落摘录和按正文检索，各窗口独立维护当前选区。",
+      "summary": "工作区按稿件冻结已提交版本，管理独立的手动对话及停笔读稿会话；仅在当前版本匹配时交付修订预览。",
       "files": [
         "App/Workspace/ArticleSidebar.swift",
         "App/Models/ProofreadingSession.swift",
@@ -133,14 +166,27 @@
         "Tests/WorkspaceStateTests.swift",
         "App/Models/RewriteExamplePresentation.swift",
         "App/Workspace/NotionSettingsView.swift",
-        "App/Workspace/WorkspaceSheetView.swift"
+        "App/Workspace/WorkspaceSheetView.swift",
+        "App/Models/WritingAgentSession.swift",
+        "App/Models/WritingConversation.swift",
+        "App/Agent/WritingEnvironment.swift",
+        "App/Agent/AgentRuntime.swift",
+        "App/Agent/PersonalAgentProfileStore.swift",
+        "App/Agent/AllusionSearch.swift",
+        "Tests/WritingEnvironmentTests.swift",
+        "App/Models/ManuscriptRevisionRecord.swift"
       ],
       "symbols": [
         "WorkspaceViewModel",
         "WorkspaceStore",
         "WorkspaceState",
         "ArticleViewState",
-        "WorkspaceContentSource"
+        "WorkspaceContentSource",
+        "WritingAgentSession",
+        "WritingConversationStore",
+        "WritingEnvironment",
+        "PersonalAgentProfileStore",
+        "ManuscriptRevisionRecord"
       ],
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
@@ -148,7 +194,10 @@
         "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及定位当前 Markdown 文件",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
-        "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面"
+        "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面",
+        "停笔后分页读取完整稿件，按文章恢复独立编辑会话，避开正在组字的文本并拒绝过期结果",
+        "校验引用原句与检索来源，确认记忆后跨稿使用，明确保存候选 Markdown 时新建独立文章",
+        "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。"
       ],
       "next": [
         "按主题整理稿件并关联同一系列的文章"
@@ -156,26 +205,94 @@
       "evidence": [
         {
           "file": "App/ViewModels/WorkspaceViewModel.swift",
-          "needle": "final class WorkspaceViewModel: ObservableObject"
-        },
-        {
-          "file": "App/Models/WorkspaceState.swift",
-          "needle": "struct WorkspaceState {"
+          "needle": "final class WorkspaceViewModel:"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",
-          "needle": "final class WorkspaceStore: ObservableObject"
+          "needle": "final class WorkspaceStore:"
         },
         {
-          "file": "App/Models/ArticleViewState.swift",
-          "needle": "struct ArticleViewState: Identifiable"
+          "file": "App/Models/WritingAgentSession.swift",
+          "needle": "func send("
         },
         {
-          "file": "App/Workspace/ArticleSidebar.swift",
-          "needle": "struct ArticleSidebar: View"
+          "file": "App/Models/WritingConversation.swift",
+          "needle": "struct WritingConversationStore"
+        },
+        {
+          "file": "App/Agent/WritingEnvironment.swift",
+          "needle": "struct WritingEnvironment:"
+        },
+        {
+          "file": "App/Agent/PersonalAgentProfileStore.swift",
+          "needle": "func save(_ profile:"
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "func createAgentDraft(_ draft:"
+        },
+        {
+          "file": "App/Models/ManuscriptRevisionRecord.swift",
+          "needle": "struct ManuscriptRevisionRecord: Codable"
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "func saveManuscriptRevision("
         }
       ],
-      "definition": "持有窗口交互状态，观察文档会话并计算 UI 所需的展示值。"
+      "definition": "协调窗口与文章会话，向个人助手提供本轮写作材料和工具，将作者采用的成果交回稿库或个人档案。"
+    },
+    {
+      "id": "personal-agent",
+      "title": "个人助手内核",
+      "subtitle": "PersonalAgentKit",
+      "layer": "agent",
+      "status": "implemented",
+      "summary": "独立 Swift 包定义持久身份、按轮上下文、工具注册与执行后端协议。宿主提交本轮材料和可用工具，由执行后端决定行动。",
+      "definition": "为不同客户端和后端提供相同的个人身份、会话回合、上下文与工具契约。",
+      "files": [
+        "Packages/PersonalAgentKit/Package.swift",
+        "Packages/PersonalAgentKit/Sources/PersonalAgentKit/PersonalAgentProfile.swift",
+        "Packages/PersonalAgentKit/Sources/PersonalAgentKit/AgentContext.swift",
+        "Packages/PersonalAgentKit/Sources/PersonalAgentKit/AgentRuntime.swift",
+        "Packages/PersonalAgentKit/Tests/PersonalAgentKitTests/AgentKitTests.swift",
+        "docs/personal-agent.md"
+      ],
+      "symbols": [
+        "PersonalAgentProfile",
+        "AgentContextRegistry",
+        "AgentToolbox",
+        "AgentTurn",
+        "AgentRuntime"
+      ],
+      "done": [
+        "以稳定 ID 标识助手，并携带作者设置的名称、职责和长期约定",
+        "支持按名字注册上下文投影与工具处理器；每轮由宿主传入工具注册表",
+        "提供创建与恢复后端会话的契约，使用其他业务领域的工具注册用例验证可复用性"
+      ],
+      "next": [],
+      "evidence": [
+        {
+          "file": "Packages/PersonalAgentKit/Sources/PersonalAgentKit/PersonalAgentProfile.swift",
+          "needle": "public struct PersonalAgentProfile"
+        },
+        {
+          "file": "Packages/PersonalAgentKit/Sources/PersonalAgentKit/AgentContext.swift",
+          "needle": "public struct AgentContextRegistry"
+        },
+        {
+          "file": "Packages/PersonalAgentKit/Sources/PersonalAgentKit/AgentRuntime.swift",
+          "needle": "public protocol AgentRuntime"
+        },
+        {
+          "file": "Packages/PersonalAgentKit/Sources/PersonalAgentKit/AgentRuntime.swift",
+          "needle": "public struct AgentToolbox"
+        },
+        {
+          "file": "Packages/PersonalAgentKit/Tests/PersonalAgentKitTests/AgentKitTests.swift",
+          "needle": "func registersDomainCapabilitiesWithoutRuntimeOrUIChanges"
+        }
+      ]
     },
     {
       "id": "session",
@@ -241,7 +358,8 @@
         "Packages/RedraftCore/Tests/RedraftCoreTests/BlockNoteDocumentTests.swift",
         "Packages/RedraftCore/Sources/RedraftCore/MarkdownDocumentCodec.swift",
         "Packages/RedraftCore/Sources/RedraftCore/MarkdownDocumentReader.swift",
-        "Packages/RedraftCore/Tests/RedraftCoreTests/MarkdownDocumentCodecTests.swift"
+        "Packages/RedraftCore/Tests/RedraftCoreTests/MarkdownDocumentCodecTests.swift",
+        "Packages/RedraftCore/Sources/RedraftCore/AnnotationComposition.swift"
       ],
       "symbols": [
         "Article",
@@ -259,7 +377,8 @@
         "修改定位包含块ID，UTF-16范围明确相对于块内文本",
         "校验文档身份、内容范围与表格行列身份；值语义隔离快照",
         "在旧 Core 图文表与 BlockNote JSON 之间转换，保留可识别的块与单元格身份，拒绝不受支持的结构",
-        "Markdown 与 Core 文档转换支持常见文字、图文表和嵌套列表，保留无法直接编辑的标记原文"
+        "Markdown 与 Core 文档转换支持常见文字、图文表和嵌套列表，保留无法直接编辑的标记原文",
+        "在只读稿件副本的原句上应用经校验的局部文字替换，保留块关系、表格、图片与编辑器行内格式"
       ],
       "next": [
         "跨版本逐句定位与差异"
@@ -284,6 +403,10 @@
         {
           "file": "Packages/RedraftCore/Sources/RedraftCore/BlockNoteTable.swift",
           "needle": "func project(previous:"
+        },
+        {
+          "file": "Packages/RedraftCore/Sources/RedraftCore/AnnotationComposition.swift",
+          "needle": "public func applyingProseEdits("
         }
       ],
       "definition": "管理稿件、编辑选区和版本历史，支持修改与追溯。"
@@ -391,46 +514,55 @@
     },
     {
       "id": "ai",
-      "title": "本机润色与 Agent",
-      "subtitle": "FoundationModels · 按段摘录",
+      "title": "DSH 执行后端",
+      "subtitle": "DSH SDK · MCP",
       "layer": "adapters",
-      "status": "partial",
-      "summary": "可以将摘录复制到作者自己的 Agent 会话。设备端行文检查保留为可注入适配器，写作窗口暂停自动检查。",
+      "status": "implemented",
+      "summary": "Swift 适配器启动 DSH SDK 服务，使用会话 ID 恢复对话，将模型选择的工具调用交回本地处理器。适配器报告完成、超时、取消或会话遗失。",
       "files": [
-        "App/ViewModels/WorkspaceViewModel.swift",
-        "App/Review/ProofreadingProvider.swift",
-        "App/Preview/DemoWorkspaceContentSource.swift"
+        "App/Agent/DSHAgentRuntime.swift",
+        "App/Agent/DSHBridge.mjs",
+        "Tests/DSHRuntimeTests.swift",
+        "App/Agent/ManuscriptRevision.swift"
       ],
       "symbols": [
-        "agentExcerpt",
-        "LocalProofreadingProvider",
-        "DemoReviewProvider"
+        "DSHAgentRuntime",
+        "AgentRuntime",
+        "serveTools",
+        "session/resume",
+        "session/prompt",
+        "ManuscriptRevisionEnvironment"
       ],
       "done": [
-        "保留 Apple Intelligence 和本机规则两种润色适配实现，测试覆盖过期建议与独立撤销",
-        "复制当前选区或内容块、文章 ID、修订号、块 ID 和作者要求",
-        "本地示例可经审阅流程展示并由作者确认"
+        "运行 DSH 的 SDK profile，按当前配置选择模型和路由",
+        "向 DSH 公开该轮注册的工具，接收处理器实际执行的结果",
+        "支持创建与恢复原生会话、明确结束状态、超时和取消",
+        "独立读稿工具按页交付当前全文，提交内容摘要和小范围修订，核对逐字锚点及格式"
       ],
-      "next": [
-        "提供独立的助手界面",
-        "提供写作上下文查询与批注提交接口",
-        "验证初始化专用写作会话，以及换用工具后接续文章上下文"
-      ],
+      "next": [],
       "evidence": [
         {
-          "file": "App/Review/ProofreadingProvider.swift",
-          "needle": "struct LocalProofreadingProvider: ProofreadingProviding"
+          "file": "App/Agent/DSHAgentRuntime.swift",
+          "needle": "struct DSHAgentRuntime: AgentRuntime"
         },
         {
-          "file": "App/ViewModels/WorkspaceViewModel.swift",
-          "needle": "func copyExcerptForAgent()"
+          "file": "App/Agent/DSHBridge.mjs",
+          "needle": "async function serveTools("
         },
         {
-          "file": "App/Preview/DemoWorkspaceContentSource.swift",
-          "needle": "struct DemoReviewProvider: ReviewProviding"
+          "file": "App/Agent/DSHBridge.mjs",
+          "needle": "await call('session/resume'"
+        },
+        {
+          "file": "App/Agent/DSHBridge.mjs",
+          "needle": "await call('session/wait'"
+        },
+        {
+          "file": "App/Agent/ManuscriptRevision.swift",
+          "needle": "struct ManuscriptRevisionEnvironment: Sendable"
         }
       ],
-      "definition": "在本机生成润色建议，并为外部深入读稿提供作者选中的上下文。"
+      "definition": "将通用会话和工具协议映射到 DSH 的 SDK 消息、模型路由及 MCP 工具服务。"
     },
     {
       "id": "library",
@@ -575,12 +707,6 @@
       }
     },
     {
-      "from": "ai",
-      "to": "rewrite",
-      "kind": "planned",
-      "label": "交回批注"
-    },
-    {
       "from": "app",
       "to": "workspace",
       "kind": "actual",
@@ -608,16 +734,6 @@
       "evidence": {
         "file": "App/Preview/DemoWorkspaceContentSource.swift",
         "needle": "struct DemoReviewProvider: ReviewProviding"
-      }
-    },
-    {
-      "from": "workspace",
-      "to": "ai",
-      "kind": "actual",
-      "label": "注入润色服务时分批读取当前稿",
-      "evidence": {
-        "file": "App/Models/ProofreadingSession.swift",
-        "needle": "let result = try await provider.suggestions(for: batch)"
       }
     },
     {
@@ -668,6 +784,46 @@
       "evidence": {
         "file": "App/Notion/NotionArticleContent.swift",
         "needle": "init(article: Article, title: String)"
+      }
+    },
+    {
+      "from": "app",
+      "to": "ai",
+      "kind": "actual",
+      "label": "生产注入 DSH 运行时",
+      "evidence": {
+        "file": "App/RedraftApp.swift",
+        "needle": "agentRuntime: DSHAgentRuntime()"
+      }
+    },
+    {
+      "from": "workspace",
+      "to": "personal-agent",
+      "kind": "actual",
+      "label": "投影写作上下文，提交会话与工具",
+      "evidence": {
+        "file": "App/Models/WritingAgentSession.swift",
+        "needle": "let turn = AgentTurn("
+      }
+    },
+    {
+      "from": "ai",
+      "to": "personal-agent",
+      "kind": "actual",
+      "label": "实现可替换的执行协议",
+      "evidence": {
+        "file": "App/Agent/DSHAgentRuntime.swift",
+        "needle": "struct DSHAgentRuntime: AgentRuntime"
+      }
+    },
+    {
+      "from": "workspace",
+      "to": "document",
+      "kind": "actual",
+      "label": "按已提交稿件版本提供本轮快照",
+      "evidence": {
+        "file": "App/Agent/ManuscriptRevision.swift",
+        "needle": "init(profile: PersonalAgentProfile, article: Article)"
       }
     }
   ]
