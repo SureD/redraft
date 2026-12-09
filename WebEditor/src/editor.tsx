@@ -7,7 +7,7 @@ import { checkRaster, uploadRaster } from "./media";
 import { createEditor, type Blocks, type Editor } from "./schema";
 import { WritingView } from "./view";
 
-type Open = { token: string; blocks: Blocks; editable: boolean; focus: boolean };
+type Open = { token: string; blocks: Blocks; editable: boolean; focus: boolean; focusAtEnd?: boolean };
 type Configuration = { editable?: boolean; highlight?: string | null; reveal?: boolean };
 type ProofreadingEdit = {
   token: string; version: number; requestID: string; blockID: string;
@@ -28,7 +28,7 @@ declare global {
       redraftImage: { postMessage(image: { token: string; dataURL: string }): Promise<string> };
     } };
     redraft: {
-      open(data: Open): void; configure(data: Configuration): void; focus(): void;
+      open(data: Open): void; configure(data: Configuration): void; focus(atEnd?: boolean): void;
       checkpoint(token: string, id: string): Promise<boolean>;
       applyProofreading(edit: ProofreadingEdit): boolean; markdown(paths?: Record<string, string>): string;
     };
@@ -81,6 +81,12 @@ class WritingSession {
 
   render() {
     flushSync(() => root.render(<WritingView key={this.token} editor={this.editor} editable={this.editable} />));
+  }
+
+  focus(atEnd = false) {
+    if (!this.editable) return;
+    if (atEnd) this.editor.transact(tr => tr.setSelection(PMSelection.atEnd(tr.doc)).scrollIntoView());
+    this.editor.focus();
   }
 
   listen() {
@@ -324,11 +330,11 @@ window.redraft = {
       next.render();
       old?.editor._tiptapEditor.destroy(); // React has now unmounted its old view.
       next.listen();
-      if (data.focus && next.editable) next.editor.focus();
+      if (data.focus) next.focus(data.focusAtEnd);
     } catch (cause) { error(data.token, cause); }
   },
   configure(data) { current?.configure(data); },
-  focus() { if (current?.editable) current.editor.focus(); },
+  focus(atEnd) { current?.focus(atEnd); },
   async checkpoint(token, id) {
     if (current?.token !== token) return false;
     return current.checkpoint(id);

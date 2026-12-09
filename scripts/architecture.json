@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-05",
-  "reviewedSourceHash": "d1cce48cbf1b0fdda718159bac85a185c4e6a72be2533d58aec412232670ccc7",
+  "reviewedAt": "2026-12-06",
+  "reviewedSourceHash": "a02a56285fe3a4905ca5e7675c18fe3bf86a0638df726a3734a904c1351b269a",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -13,21 +13,29 @@
       "subtitle": "RedraftApp",
       "layer": "app",
       "status": "implemented",
-      "summary": "SwiftUI 打开稿件文件夹，将 DSH 执行后端和 Notion 队列注入窗口。切换文件夹和正常退出时结束旧工作区的任务。",
+      "summary": "SwiftUI 装配写作窗口和菜单栏灵感。菜单栏持有独立的原文与稿件关联，点击灵感可打开主编辑器。窗口接入 DSH 执行后端和 Notion 队列。",
       "files": [
         "App/RedraftApp.swift",
         "App/Platform/LibraryWindowCloseGuard.swift",
+        "App/Ideas/IdeaMenuBarView.swift",
+        "App/Ideas/IdeaStatusItem.swift",
+        "App/Ideas/IdeaStore.swift",
+        "Tests/IdeaStoreTests.swift",
         "project.yml"
       ],
       "symbols": [
         "RedraftApp",
-        "LibraryLifecycle"
+        "LibraryLifecycle",
+        "IdeaMenuBarView",
+        "IdeaStatusItem",
+        "IdeaStore"
       ],
       "done": [
         "首次选择写作文件夹，重开时读取该目录，显示目录打开失败和重试",
         "失焦写入已提交稿件，关闭窗口和退出先确认正文；切换前先保存当前文件夹",
         "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标",
-        "向生产工作区注入 DSH SDK 运行时，切换文件夹和退出时结束旧会话的执行"
+        "向生产工作区注入 DSH SDK 运行时，切换文件夹和退出时结束旧会话的执行",
+        "主窗口关闭时隐去窗口。保存灵感立即同步稿件库，点击历史灵感会关闭 AppKit 面板并唤回原窗口，打开关联稿件"
       ],
       "next": [],
       "evidence": [
@@ -46,9 +54,29 @@
         {
           "file": "App/RedraftApp.swift",
           "needle": "agentRuntime: DSHAgentRuntime()"
+        },
+        {
+          "file": "App/Ideas/IdeaStatusItem.swift",
+          "needle": "final class IdeaStatusItem: NSObject"
+        },
+        {
+          "file": "App/Ideas/IdeaStore.swift",
+          "needle": "func save(to folder: URL?"
+        },
+        {
+          "file": "App/Ideas/IdeaMenuBarView.swift",
+          "needle": "private var composer: some View"
+        },
+        {
+          "file": "App/RedraftApp.swift",
+          "needle": "func requestIdeaDraft("
+        },
+        {
+          "file": "App/RedraftApp.swift",
+          "needle": "func saveIdea()"
         }
       ],
-      "definition": "创建应用窗口，装配编辑界面和运行所需的服务。"
+      "definition": "装配写作窗口、菜单栏灵感和运行所需的应用服务。"
     },
     {
       "id": "editor",
@@ -197,7 +225,10 @@
         "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面",
         "停笔后分页读取完整稿件，按文章恢复独立编辑会话，避开正在组字的文本并拒绝过期结果",
         "校验引用原句与检索来源，确认记忆后跨稿使用，明确保存候选 Markdown 时新建独立文章",
-        "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。"
+        "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。",
+        "打开灵感草稿前先确认当前正文，按固定稿件 ID 打开或新建，并把光标放在正文末尾",
+        "保存灵感时写入子目录并刷新侧栏灵感文件夹，保留正在编辑的稿件和筛选条件",
+        "草稿先显示本机默认标题，随后采用 Draft 助手根据灵感原文拟出的有效标题，保留作者的手动修改"
       ],
       "next": [
         "按主题整理稿件并关联同一系列的文章"
@@ -238,6 +269,14 @@
         {
           "file": "App/ViewModels/WorkspaceViewModel.swift",
           "needle": "func saveManuscriptRevision("
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "func openIdeaDraft("
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "private func requestIdeaTitle("
         }
       ],
       "definition": "协调窗口与文章会话，向个人助手提供本轮写作材料和工具，将作者采用的成果交回稿库或个人档案。"
@@ -523,7 +562,8 @@
         "App/Agent/DSHAgentRuntime.swift",
         "App/Agent/DSHBridge.mjs",
         "Tests/DSHRuntimeTests.swift",
-        "App/Agent/ManuscriptRevision.swift"
+        "App/Agent/ManuscriptRevision.swift",
+        "App/Agent/IdeaTitleSuggestion.swift"
       ],
       "symbols": [
         "DSHAgentRuntime",
@@ -531,7 +571,8 @@
         "serveTools",
         "session/resume",
         "session/prompt",
-        "ManuscriptRevisionEnvironment"
+        "ManuscriptRevisionEnvironment",
+        "IdeaTitleSuggestion"
       ],
       "done": [
         "运行 DSH 的 SDK profile，按当前配置选择模型和路由",
@@ -589,13 +630,14 @@
         "读取文件夹中的 Markdown，动笔后写入新文件，支持 Finder 定位和重载",
         "附件先写入，通过同目录暂存发布正文与附加状态，校验外部文件改动",
         "历史与批注附加状态在原文件夹中可恢复，移出的稿件保存在本地回收目录",
-        "旧版 SQLite 仅用于只读迁移，同一旧稿的迁移可以重试"
+        "旧版 SQLite 仅用于只读迁移，同一旧稿的迁移可以重试",
+        "在文件夹写入锁内确认灵感草稿 ID，新稿用原文开头作为默认标题并写入灵感子目录"
       ],
       "next": [],
       "evidence": [
         {
           "file": "App/Models/MarkdownFolderLibrary.swift",
-          "needle": "func save(_ article: LibraryArticle"
+          "needle": "_ article: LibraryArticle, replacing previous: Commit?, resolvesIdeaTitle:"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",
@@ -604,6 +646,10 @@
         {
           "file": "App/Models/LegacyLibraryReader.swift",
           "needle": "SQLITE_OPEN_READONLY"
+        },
+        {
+          "file": "App/Models/MarkdownFolderLibrary.swift",
+          "needle": "func insertDraftIfMissing("
         }
       ],
       "definition": "加载、保存和保护作者选定文件夹中的稿件。"
@@ -667,7 +713,7 @@
       "label": "装配界面",
       "evidence": {
         "file": "App/RedraftApp.swift",
-        "needle": "WorkspaceView(model: workspace.model)"
+        "needle": "linkedIdeaDraftIDs: Set("
       }
     },
     {

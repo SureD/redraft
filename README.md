@@ -18,6 +18,14 @@ Redraft 是一款原生 macOS Markdown 写作编辑器。打开就能写，作�
 
 [开发流程](devflow.md)
 
+## 从菜单栏把灵感写成草稿
+
+打开 Redraft 后，点击 macOS 菜单栏的纸笔图标就能记录灵感。点「保存」，草稿立即出现在左侧文档列表的「灵感」文件夹里，可以接着记下一条。点击下方一条历史灵感，面板收起，主编辑器打开同一篇草稿。菜单栏一直显示保存时的原文。灵感超过两条时，点省略号可展开完整记录。
+
+Draft 助手会在后台根据灵感原文拟一个简短标题。模型不可用时，继续使用从原文提取的标题。你自己改过的标题会保留。
+
+关掉主窗口，仍可以从菜单栏保存和打开草稿。新草稿存到所选稿件文件夹的 `灵感/` 子目录。还没选稿件文件夹时，原文先保存在本机，选好后自动同步。退出并重开 Redraft 后，关联照常可用。
+
 ## 使用 Draft 助手
 
 平时直接写。停笔后助手会读已提交的稿件，修正明确的语病、错字和重复表达，并给出简短的内容摘要。修订稿准备好后，从「更多 → 查看修订稿」打开，读完整正文和摘要，决定是否另存为一篇新文章。可以在助手设置里开关「自动生成修订稿」。
@@ -63,6 +71,7 @@ open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
 | `Packages/PersonalAgentKit/` | 可单独使用的个人身份、上下文注册、能力注册与运行时契约 |
 | `App/Agent/` 与 `App/Models/WritingAgentSession.swift` | 写作领域装配、会话及产物、DSH SDK 和 MCP 工具回调 |
 | `App/Notion/` | 目标页授权、Notion 归档和本机发送队列 |
+| `App/Ideas/` | 菜单栏灵感、本机输入草稿和稿件关联 |
 | `App/Models/WorkspaceState.swift` | 窗口交互状态，不存文章正文 |
 | `App/Models/ProofreadingSession.swift` 与 `App/Review/ProofreadingProvider.swift` | 后台检查当前段落，过滤已过期的建议，调用本机模型或基础规则 |
 | `App/Models/ArticleViewState.swift` | 从会话产生的只读界面投影 |
@@ -91,6 +100,7 @@ open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
 | `make test-dsh` | 验证 DSH 运行时、跨回合恢复和工具调用 |
 | `make test-agent` | 验证个人配置、上下文分页与工具产物的权限范围 |
 | `make test-library` | 在临时稿件文件夹验证文件保存、关闭重开及旧稿迁移 |
+| `make test-ideas` | 用临时文件验证想法草稿、保存、编辑和失败恢复 |
 | `make test-notion` | 通过模拟服务验证发送、重试和去重 |
 | `make snapshots` | 渲染真实原生视图，输出写作、文章库和批注的深浅色与窄窗截图到 `.build/ui-snapshots` |
 | `make lint` | 按随 Xcode 提供的 swift-format 默认规范检查全部 Swift 源码 |

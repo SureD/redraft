@@ -2,17 +2,22 @@ import AppKit
 import SwiftUI
 
 struct LibraryWindowCloseGuard: NSViewRepresentable {
-  let model: WorkspaceViewModel
+  let register: (NSWindow) -> Void
+  let checkpoint: () async -> Bool
 
-  func makeNSView(context: Context) -> CloseGuardView { CloseGuardView(model: model) }
+  func makeNSView(context: Context) -> CloseGuardView {
+    CloseGuardView(register: register, checkpoint: checkpoint)
+  }
   func updateNSView(_ view: CloseGuardView, context: Context) {}
 }
 
 final class CloseGuardView: NSView {
   private let gate: CloseGate
+  private let register: (NSWindow) -> Void
 
-  init(model: WorkspaceViewModel) {
-    gate = CloseGate(model: model)
+  init(register: @escaping (NSWindow) -> Void, checkpoint: @escaping () async -> Bool) {
+    self.register = register
+    gate = CloseGate(checkpoint: checkpoint)
     super.init(frame: .zero)
   }
 
@@ -29,6 +34,7 @@ final class CloseGuardView: NSView {
     if let window, window.delegate !== gate {
       gate.original = window.delegate
       window.delegate = gate
+      register(window)
     }
   }
 }
@@ -37,11 +43,10 @@ final class CloseGuardView: NSView {
 private final class CloseGate: NSObject, NSWindowDelegate {
   // AppKit consults these Objective-C forwarding methods on the window's main thread.
   nonisolated(unsafe) weak var original: (any NSWindowDelegate)?
-  private let model: WorkspaceViewModel
+  private let checkpoint: () async -> Bool
   private var saving = false
-  private var closeApproved = false
 
-  init(model: WorkspaceViewModel) { self.model = model }
+  init(checkpoint: @escaping () async -> Bool) { self.checkpoint = checkpoint }
 
   nonisolated override func responds(to selector: Selector!) -> Bool {
     if super.responds(to: selector) { return true }
@@ -53,23 +58,12 @@ private final class CloseGate: NSObject, NSWindowDelegate {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if closeApproved { return original?.windowShouldClose?(sender) ?? true }
     guard !saving else { return false }
-    if model.isFinishingWriting {
-      model.showNotice("稿件正在加入发送队列，请稍等片刻。")
-      return false
-    }
     saving = true
     Task { [weak sender] in
       defer { saving = false }
-      do {
-        try await model.checkpointAndSave()
-        closeApproved = true
-        defer { closeApproved = false }
-        sender?.performClose(nil)
-      } catch {
-        model.showNotice("窗口仍然打开。保存未完成：\(error.localizedDescription)")
-      }
+      // The menu-bar entry can bring this same SwiftUI scene forward after a close.
+      if await checkpoint() { sender?.orderOut(nil) }
     }
     return false
   }

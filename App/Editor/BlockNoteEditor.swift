@@ -83,6 +83,7 @@ struct BlockNoteEditor: NSViewRepresentable {
     private var highlighted: UUID?
     private var lastAgentLocationRequest = 0
     private var lastFocusRequest = 0
+    private var lastIdeaDraftFocusRequest: UUID?
     private var exportSubscription: AnyCancellable?
     private var proofreadingSubscription: AnyCancellable?
     private var proofreading: (id: String, edit: ProofreadingEdit)?
@@ -99,7 +100,7 @@ struct BlockNoteEditor: NSViewRepresentable {
         self?.applyProofreading(edit)
       }
       model.editorCheckpoint = { [weak self] in
-        guard let self, web != nil else { return }
+        guard let self, web != nil, ready || recoveredProcess else { return }
         try await checkpoint()
       }
     }
@@ -277,6 +278,11 @@ struct BlockNoteEditor: NSViewRepresentable {
       guard ready, let article = model.currentArticle?.document else { return }
       let newArticle = base?.id != article.id
       let canWrite = !model.isEditorLocked
+      let ideaFocus = model.ideaDraftFocusRequest
+      let focusAtEnd =
+        canWrite && model.state.sheet == nil && ideaFocus?.articleID == article.id
+        && ideaFocus?.id != lastIdeaDraftFocusRequest
+      var reopened = false
       if newArticle || needsReload
         || (base?.revisionID != article.revisionID && base?.blocks != article.blocks)
       {
@@ -295,11 +301,17 @@ struct BlockNoteEditor: NSViewRepresentable {
           images.reset(to: article.blocks)
           editable = canWrite
           highlighted = nil
-          let focus = canWrite && newArticle && model.state.sheet == nil
+          let focus = focusAtEnd || (canWrite && newArticle && model.state.sheet == nil)
           if focus { web?.window?.makeFirstResponder(web) }
           call(
             "window.redraft.open(payload)",
-            ["payload": ["token": token, "blocks": blocks, "editable": canWrite, "focus": focus]])
+            [
+              "payload": [
+                "token": token, "blocks": blocks, "editable": canWrite, "focus": focus,
+                "focusAtEnd": focusAtEnd,
+              ]
+            ])
+          reopened = true
         } catch {
           model.showNotice("无法打开这份正文：\(error.localizedDescription)")
           return
@@ -329,7 +341,13 @@ struct BlockNoteEditor: NSViewRepresentable {
             ]
           ])
       }
-      if let focusRequest, focusRequest != lastFocusRequest {
+      if focusAtEnd {
+        lastIdeaDraftFocusRequest = ideaFocus?.id
+        if !reopened {
+          web?.window?.makeFirstResponder(web)
+          call("window.redraft.focus(true)")
+        }
+      } else if let focusRequest, focusRequest != lastFocusRequest {
         lastFocusRequest = focusRequest
         if canWrite {
           web?.window?.makeFirstResponder(web)

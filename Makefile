@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: architecture build core-build dsh-install lint monitor project release run test test-ui test-editor test-library test-notion test-dsh test-agent agent-resources snapshots web-editor test-resources
+.PHONY: architecture build core-build dsh-install lint monitor project release run test test-ui test-editor test-ideas test-library test-notion test-dsh test-agent agent-resources snapshots web-editor test-resources
 
 dsh-install:
 	npm install --prefix "$(HOME)/Library/Application Support/Redraft/DSH" --no-audit --no-fund --omit=dev --save-exact @deepseek-ai/dsh@0.2.2-rc.5
@@ -74,6 +74,12 @@ test-library: core-build
 	swiftc $(UI_TEST_FLAGS) $(UI_SOURCES) $(CORE_OBJECTS) $(AGENT_OBJECTS) \
 		Tests/LibraryPersistenceTests.swift -o .build/ui-tests/LibraryPersistenceTests
 	.build/ui-tests/LibraryPersistenceTests
+
+test-ideas:
+	mkdir -p .build/ui-tests
+	swiftc -swift-version 6 -parse-as-library App/Ideas/IdeaStore.swift \
+		Tests/IdeaStoreTests.swift -o .build/ui-tests/IdeaStoreTests
+	.build/ui-tests/IdeaStoreTests
 
 test-notion: core-build
 	mkdir -p .build/ui-tests

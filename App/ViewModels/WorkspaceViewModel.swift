@@ -5,12 +5,18 @@ import RedraftCore
 
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
+  struct IdeaDraftFocusRequest: Equatable {
+    let articleID: UUID
+    let id = UUID()
+  }
+
   @Published var state: WorkspaceState {
     didSet {
       if oldValue.selectedArticleID != state.selectedArticleID || oldValue.section != state.section
       {
         pendingProofreadingEdit = nil
         proofreadingApplyingID = nil
+        ideaDraftFocusRequest = nil
         refreshWritingAssistants()
       }
     }
@@ -25,6 +31,7 @@ final class WorkspaceViewModel: ObservableObject {
   let proofreadingEditRequested = PassthroughSubject<ProofreadingEdit, Never>()
   @Published private(set) var proofreadingApplyingID: UUID?
   @Published private(set) var isFinishingWriting = false
+  @Published private(set) var ideaDraftFocusRequest: IdeaDraftFocusRequest?
   let publishingQueue: NotionPublishingQueue?
   let notionUnavailable: String?
   private let store: WorkspaceStore
@@ -35,6 +42,7 @@ final class WorkspaceViewModel: ObservableObject {
   private var subscriptions: Set<AnyCancellable> = []
   private var editorConfirmation: Task<Void, any Error>?
   private var writingSave: Task<Void, any Error>?
+  private var ideaTitleTasks: [UUID: Task<Void, Never>] = [:]
   private var isNavigating = false
   // A BlockNote undo can bring a removed block ID and its annotation scope back.
   private var removedMarks: [UUID: String] = [:]
@@ -79,6 +87,10 @@ final class WorkspaceViewModel: ObservableObject {
     refreshWritingAssistants()
   }
 
+  deinit {
+    for task in ideaTitleTasks.values { task.cancel() }
+  }
+
   convenience init(
     source: any WorkspaceContentSource, reviewProvider: any ReviewProviding,
     proofreadingProvider: (any ProofreadingProviding)? = nil,
@@ -94,6 +106,7 @@ final class WorkspaceViewModel: ObservableObject {
   private var currentSession: ArticleSession? { store.session(for: state.selectedArticleID) }
   var currentArticle: ArticleViewState? { currentSession.map(ArticleViewState.init(session:)) }
   var libraryLocation: URL? { store.libraryLocation }
+  func isInIdeaFolder(_ id: UUID) -> Bool { store.isInIdeaFolder(id) }
   var articleLocation: URL? {
     guard state.section == .articles, let id = state.selectedArticleID else { return nil }
     return store.articleLocation(for: id)
@@ -249,7 +262,10 @@ final class WorkspaceViewModel: ObservableObject {
     agent.update(currentSaveStatus == .empty ? nil : article, isComposing: composingInEditor)
   }
 
-  func stopAgentWork() { agent.stop() }
+  func stopAgentWork() {
+    for task in ideaTitleTasks.values { task.cancel() }
+    agent.stop()
+  }
   func setAgentBackgroundEnabled(_ enabled: Bool) { agent.setBackgroundEnabled(enabled) }
   var agentLocatedBlockID: UUID? { agent.locatedBlockID }
   func selectAgentFinding(_ finding: AgentFinding) { agent.locate(finding) }
@@ -395,8 +411,72 @@ final class WorkspaceViewModel: ObservableObject {
     navigateFromEditor { self.selectArticle(id) }
   }
 
+  func syncIdeaDraft(id: UUID, text: String, suggestTitle: Bool) throws {
+    try store.syncIdeaDraft(id: id, text: text)
+    if suggestTitle { requestIdeaTitle(id: id, sourceText: text) }
+  }
+
+  func openIdeaDraft(id: UUID, text: String, allowCreation: Bool) async throws {
+    guard !isNavigating, !isFinishingWriting, state.sheet == nil else {
+      throw IdeaDraftError.editorBusy
+    }
+    let previousArticle = state.selectedArticleID
+    let previousSection = state.section
+    isNavigating = true
+    defer { isNavigating = false }
+
+    try await checkpointAndSave()
+    try Task.checkCancellation()
+    guard !isFinishingWriting, state.sheet == nil, state.selectedArticleID == previousArticle,
+      state.section == previousSection
+    else { throw IdeaDraftError.editorBusy }
+
+    guard try store.prepareIdeaDraft(id: id, text: text, allowCreation: allowCreation) else {
+      throw IdeaDraftError.missing
+    }
+    state.articleQuery = ""
+    selectArticle(id)
+    ideaDraftFocusRequest = IdeaDraftFocusRequest(articleID: id)
+    requestIdeaTitle(id: id, sourceText: text)
+  }
+
+  private func requestIdeaTitle(id: UUID, sourceText: String) {
+    guard ideaTitleTasks[id] == nil, store.canSuggestIdeaTitle(id: id, sourceText: sourceText)
+    else {
+      return
+    }
+    ideaTitleTasks[id] = Task { [weak self, agent] in
+      defer { self?.ideaTitleTasks[id] = nil }
+      // The published draft already has its local title if this optional pass fails.
+      guard let title = try? await agent.suggestIdeaTitle(from: sourceText),
+        !Task.isCancelled, let self
+      else { return }
+      do {
+        if state.selectedArticleID == id {
+          try await confirmEditorChanges()
+          guard !composingInEditor, !isFinishingWriting else { return }
+        }
+        try Task.checkCancellation()
+        try store.applySuggestedIdeaTitle(title, id: id, sourceText: sourceText)
+      } catch {
+        // Keep the title already shown in the editor.
+      }
+    }
+  }
+
   func createArticle() {
     navigateFromEditor(newArticle)
+  }
+
+  private enum IdeaDraftError: LocalizedError {
+    case editorBusy, missing
+
+    var errorDescription: String? {
+      switch self {
+      case .editorBusy: "请先完成主窗口中的操作，再打开灵感。"
+      case .missing: "找不到这条灵感对应的稿件。可以检查原稿件文件夹后重试。"
+      }
+    }
   }
 
   func openExamples() {
@@ -445,12 +525,20 @@ final class WorkspaceViewModel: ObservableObject {
   }
 
   func deleteArticle(_ id: UUID) {
-    do { try store.delete(id) } catch { report(error) }
+    do {
+      try store.delete(id)
+      ideaTitleTasks[id]?.cancel()
+    } catch { report(error) }
   }
 
   func renameArticle(_ title: String) {
-    guard !isEditorLocked else { return }
-    mutateSelectedArticle { $0.title = title }
+    guard !isEditorLocked, let session = currentSession, session.document.title != title else {
+      return
+    }
+    let id = session.document.id
+    ideaTitleTasks[id]?.cancel()
+    store.keepManualIdeaTitle(for: id)
+    do { try session.updateDocument { $0.title = title } } catch { report(error) }
   }
 
   func showExamples() {

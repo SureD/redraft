@@ -26,7 +26,344 @@ struct WorkspaceStateTests {
     try await writingAgentFollowsDraftAndCreatesIndependentFile()
     try await recoversWritingJournalAndKeepsUnreadableArchive()
     try await quietRevisionTracksTheCurrentManuscript()
-    print("Workspace UI state: 19 scenarios passed")
+    try await opensOnePersistentDraftPerIdea()
+    try await syncsIdeaDraftWithoutLeavingOrSavingTheCurrentManuscript()
+    try await ideaTitlesUseOnlyTheOriginalInspiration()
+    try await ideaTitlesKeepFallbackWhenNoSuggestionIsAvailable()
+    try await ideaTitleSuggestionsRespectManualEditsAndShutdown()
+    print("Workspace UI state: 24 scenarios passed")
+  }
+
+  @MainActor
+  private static func syncsIdeaDraftWithoutLeavingOrSavingTheCurrentManuscript() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try WorkspaceStore(libraryAt: folder)
+    let domain = "redraft.test." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let runtime = ControlledIdeaTitleAgent()
+    let model = ideaTitleWorkspace(store, runtime: runtime, preferences: preferences, in: folder)
+    defer { model.stopAgentWork() }
+    let originalBlock = DocumentBlock(text: .init(string: "先前保存的内容"))
+    let manuscript = Article(title: "正在写的稿件", blocks: [originalBlock])
+    try store.insert(manuscript)
+    try store.flush()
+    let staleStore = try WorkspaceStore(libraryAt: folder)
+    let staleModel = WorkspaceViewModel(store: staleStore, reviewProvider: NoReviewProvider())
+    model.selectArticle(manuscript.id)
+    guard let current = store.session(for: manuscript.id),
+      let manuscriptFile = store.articleLocation(for: manuscript.id)
+    else { throw PaperTestFailure(message: "Missing active fixture") }
+    model.state.articleQuery = "当前筛选"
+    model.composingInEditor = true
+    TestSupport.replaceText(model, originalBlock.id, "还留在编辑器的内容")
+    var checkpoints = 0
+    model.editorCheckpoint = { checkpoints += 1 }
+
+    let id = UUID()
+    let source = "给旧火车站做一张导览图。\n标出附近的几家书店。"
+    try model.syncIdeaDraft(id: id, text: source, suggestTitle: false)
+    guard let file = store.articleLocation(for: id) else {
+      throw PaperTestFailure(message: "Missing idea Markdown")
+    }
+    let body = try String(contentsOf: file, encoding: .utf8)
+    let savedManuscript = try String(contentsOf: manuscriptFile, encoding: .utf8)
+    try expect(
+      checkpoints == 0 && model.state.selectedArticleID == manuscript.id
+        && model.state.articleQuery == "当前筛选" && model.composingInEditor
+        && model.ideaDraftFocusRequest == nil && store.session(for: manuscript.id) === current
+        && current.document.blocks.first?.plainText == "还留在编辑器的内容",
+      "Background sync keeps the active draft, editor state, and checkpoint intact")
+    try expect(
+      savedManuscript.contains("先前保存的内容") && store.saveStatus(for: manuscript.id) == .saving
+        && file.deletingLastPathComponent().lastPathComponent == WorkspaceStore.ideaFolderName
+        && body.contains("# 给旧火车站做一张导览图") && body.contains("标出附近的几家书店"),
+      "Only the new idea is saved immediately")
+
+    try staleModel.syncIdeaDraft(id: id, text: "重试不能替换原文。", suggestTitle: false)
+    try expect(
+      staleStore.articleLocation(for: id) == file
+        && staleModel.articles.filter { $0.id == id }.count == 1
+        && staleStore.session(for: id)?.document.blocks.first?.plainText == "给旧火车站做一张导览图。",
+      "Retrying from a stale workspace adopts the same stored draft")
+
+    await Task.yield()
+    let startupRequestCount = await runtime.requests.count
+    try expect(startupRequestCount == 0, "Backlog sync does not contact the title runtime")
+    try model.syncIdeaDraft(id: id, text: source, suggestTitle: true)
+    try await untilAgent("Explicit sync did not request a title") { await runtime.pending }
+    await runtime.reply(.success("旧火车站的书店地图"))
+    try await untilAgent("The title was not saved to the background draft") {
+      store.session(for: id)?.document.title == "旧火车站的书店地图"
+    }
+    try expect(
+      checkpoints == 0 && model.currentArticle?.id == manuscript.id && model.composingInEditor,
+      "Saving the background suggestion also leaves the current editor alone")
+
+    model.composingInEditor = false
+    try await model.openIdeaDraft(id: id, text: source, allowCreation: false)
+    try expect(
+      model.currentArticle?.id == id && model.articleLocation == file
+        && model.ideaDraftFocusRequest?.articleID == id && checkpoints == 1,
+      "Opening the idea explicitly navigates to the draft created during sync")
+  }
+
+  @MainActor
+  private static func opensOnePersistentDraftPerIdea() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try WorkspaceStore(libraryAt: folder)
+    let model = WorkspaceViewModel(store: store, reviewProvider: NoReviewProvider())
+    let staleModel = try WorkspaceViewModel(
+      store: WorkspaceStore(libraryAt: folder), reviewProvider: NoReviewProvider())
+    let firstBlock = DocumentBlock(text: .init(string: "正在写的稿件"))
+    let manuscript = Article(title: "手记", blocks: [firstBlock])
+    try store.insert(manuscript)
+    model.selectArticle(manuscript.id)
+    let ideaID = UUID()
+    let original = "# 字面星号与 *笔记*\n\n第二段🪴"
+    let expectedParagraphs = ["# 字面星号与 *笔记*", "", "第二段🪴"]
+    model.editorCheckpoint = { throw PaperTestFailure(message: "等待确认输入") }
+    do {
+      try await model.openIdeaDraft(id: ideaID, text: original, allowCreation: true)
+      throw PaperTestFailure(message: "A failed checkpoint must block creating the draft")
+    } catch {
+      try expect(error.localizedDescription == "等待确认输入", "Report the blocked checkpoint")
+    }
+    try expect(
+      model.currentArticle?.id == manuscript.id && store.session(for: ideaID) == nil,
+      "The current writer and unsaved article remain selected")
+
+    var checkpoints = 0
+    model.editorCheckpoint = { [weak model] in
+      checkpoints += 1
+      if let model { TestSupport.replaceText(model, firstBlock.id, "已确认的正文") }
+    }
+    try await model.openIdeaDraft(id: ideaID, text: original, allowCreation: true)
+    model.editorCheckpoint = nil
+    try expect(
+      checkpoints == 1 && model.currentArticle?.id == ideaID
+        && model.currentArticle?.title == "# 字面星号与 *笔记*"
+        && model.currentArticle?.blocks.map(\.plainText) == expectedParagraphs
+        && model.articleLocation?.deletingLastPathComponent().lastPathComponent == "灵感"
+        && model.currentSaveStatus == .saved,
+      "Seed the destination with literal text and persist before returning")
+    guard let focus = model.ideaDraftFocusRequest,
+      let firstIdeaBlock = model.currentArticle?.blocks.first
+    else { throw PaperTestFailure(message: "Opening an idea requests focus for its new body") }
+    TestSupport.replaceText(model, firstIdeaBlock.id, "已经改过的正文")
+    try store.flush()
+
+    try await staleModel.openIdeaDraft(id: ideaID, text: original, allowCreation: true)
+    try expect(
+      staleModel.currentArticle?.blocks.first?.plainText == "已经改过的正文"
+        && staleModel.articles.filter { $0.id == ideaID }.count == 1,
+      "A stale workspace must discover the file before creating a second copy")
+
+    let reloadedStore = try WorkspaceStore(libraryAt: folder)
+    let reloaded = WorkspaceViewModel(store: reloadedStore, reviewProvider: NoReviewProvider())
+    try expect(
+      reloadedStore.session(for: manuscript.id)?.document.blocks.first?.plainText == "已确认的正文",
+      "The prior document was saved before switching")
+    try await reloaded.openIdeaDraft(id: ideaID, text: original, allowCreation: false)
+    try expect(
+      reloaded.currentArticle?.id == ideaID
+        && reloaded.currentArticle?.blocks.map(\.plainText) == ["已经改过的正文", "", "第二段🪴"]
+        && reloaded.ideaDraftFocusRequest?.id != focus.id,
+      "Reopening after restart uses the saved UUID and requests fresh focus")
+    try reloadedStore.delete(ideaID)
+    do {
+      try await reloaded.openIdeaDraft(id: ideaID, text: original, allowCreation: false)
+      throw PaperTestFailure(
+        message: "A previously opened draft should not be automatically recreated")
+    } catch {
+      try expect(error.localizedDescription.contains("找不到"), "Explain the missing linked draft")
+    }
+    try expect(reloadedStore.session(for: ideaID) == nil, "Preserve deletion on repeat open")
+  }
+
+  @MainActor
+  private static func ideaTitlesUseOnlyTheOriginalInspiration() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let domain = "redraft.test." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let store = try WorkspaceStore(libraryAt: folder)
+    let runtime = ControlledIdeaTitleAgent()
+    let id = UUID()
+    let original = "想去街角的旧书店。\n记一记读者夹在书里的便条。"
+    let editedBody = "把笔记整理成访谈。"
+
+    let offline = WorkspaceViewModel(store: store, reviewProvider: NoReviewProvider())
+    try await offline.openIdeaDraft(id: id, text: original, allowCreation: true)
+    guard let firstBlock = offline.currentArticle?.blocks.first else {
+      throw PaperTestFailure(message: "Missing first idea paragraph")
+    }
+    TestSupport.replaceText(offline, firstBlock.id, editedBody)
+    try store.flush()
+
+    let online = ideaTitleWorkspace(store, runtime: runtime, preferences: preferences, in: folder)
+    try await online.openIdeaDraft(id: id, text: original, allowCreation: false)
+    try expect(
+      online.currentArticle?.title == "想去街角的旧书店",
+      "Opening does not wait for the model before showing the default title")
+    try await untilAgent("The title request did not start") { await runtime.pending }
+    let request = await runtime.requests.first
+    try expect(
+      request?.turn.prompt.contains(original) == true
+        && request?.turn.prompt.contains(editedBody) == false
+        && request?.turn.resume == false && request?.toolCount == 0
+        && online.agent.exchanges.isEmpty,
+      "Send only the saved inspiration in a fresh turn without manuscript tools")
+
+    await runtime.reply(.success("“旧书里的便条”"))
+    try await untilAgent("The suggestion did not become the title") {
+      online.currentArticle?.title == "旧书里的便条"
+    }
+    try expect(
+      online.currentArticle?.blocks.map(\.plainText) == [editedBody, "记一记读者夹在书里的便条。"],
+      "Accepting a title leaves every paragraph as the author last edited it")
+    try await online.checkpointAndSave()
+    online.stopAgentWork()
+
+    let reopenedStore = try WorkspaceStore(libraryAt: folder)
+    let reopened = ideaTitleWorkspace(
+      reopenedStore, runtime: runtime, preferences: preferences, in: folder)
+    defer { reopened.stopAgentWork() }
+    try await reopened.openIdeaDraft(id: id, text: original, allowCreation: false)
+    try await Task.sleep(for: .milliseconds(100))
+    let requestCount = await runtime.requests.count
+    try expect(
+      reopened.currentArticle?.title == "旧书里的便条" && requestCount == 1,
+      "A saved model title survives reopening and does not trigger a second request")
+  }
+
+  @MainActor
+  private static func ideaTitlesKeepFallbackWhenNoSuggestionIsAvailable() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let domain = "redraft.test." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let store = try WorkspaceStore(libraryAt: folder)
+    let runtime = ControlledIdeaTitleAgent()
+    let model = ideaTitleWorkspace(store, runtime: runtime, preferences: preferences, in: folder)
+    defer { model.stopAgentWork() }
+    let original = "周末用一天采集海边的声音。整理成一张地图。"
+    let fallback = "周末用一天采集海边的声音"
+    let cases: [Result<String, ControlledIdeaTitleAgent.Failure>] = [
+      .failure(.offline), .success("候选标题一\n候选标题二"),
+    ]
+    for answer in cases {
+      let id = UUID()
+      try await model.openIdeaDraft(id: id, text: original, allowCreation: true)
+      try await untilAgent("The fallback test did not reach the runtime") { await runtime.pending }
+      await runtime.reply(answer)
+      try await Task.sleep(for: .milliseconds(100))
+      let reopened = try WorkspaceStore(libraryAt: folder)
+      try expect(
+        model.currentArticle?.title == fallback
+          && reopened.session(for: id)?.document.title == fallback,
+        "An unavailable model or invalid output preserves the displayed and saved title")
+    }
+  }
+
+  @MainActor
+  private static func ideaTitleSuggestionsRespectManualEditsAndShutdown() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let domain = "redraft.test." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let store = try WorkspaceStore(libraryAt: folder)
+    let runtime = ControlledIdeaTitleAgent()
+    let model = ideaTitleWorkspace(store, runtime: runtime, preferences: preferences, in: folder)
+    defer { model.stopAgentWork() }
+    let original = "沿河走到旧火车站。问一下谁还记得末班车。"
+    let fallback = "沿河走到旧火车站"
+    let edited = UUID()
+    try await model.openIdeaDraft(id: edited, text: original, allowCreation: true)
+    try await untilAgent("The title request did not start for the manually renamed draft") {
+      await runtime.pending
+    }
+    model.renameArticle("我自己的标题")
+    model.renameArticle(fallback)
+    await runtime.reply(.success("河畔末班车"))
+    try await Task.sleep(for: .milliseconds(100))
+    try await model.checkpointAndSave()
+
+    let reopenedStore = try WorkspaceStore(libraryAt: folder)
+    let reopened = ideaTitleWorkspace(
+      reopenedStore, runtime: runtime, preferences: preferences, in: folder)
+    defer { reopened.stopAgentWork() }
+    try await reopened.openIdeaDraft(id: edited, text: original, allowCreation: false)
+    try await Task.sleep(for: .milliseconds(100))
+    let requestCount = await runtime.requests.count
+    try expect(
+      reopened.currentArticle?.title == fallback && requestCount == 1,
+      "A manually restored default is the author's title and stays protected after reopening")
+
+    let switched = UUID()
+    try await reopened.openIdeaDraft(id: switched, text: original, allowCreation: true)
+    try await untilAgent("The title request did not start before shutdown") {
+      await runtime.pending
+    }
+    reopened.stopAgentWork()
+    await runtime.reply(.success("旧车站的回声"))
+    try await Task.sleep(for: .milliseconds(100))
+    let persisted = try WorkspaceStore(libraryAt: folder)
+    try expect(
+      reopened.currentArticle?.title == fallback
+        && persisted.session(for: switched)?.document.title == fallback,
+      "Stopping the workspace discards an answer that arrives after cancellation")
+  }
+
+  @MainActor
+  private static func ideaTitleWorkspace(
+    _ store: WorkspaceStore, runtime: ControlledIdeaTitleAgent, preferences: UserDefaults,
+    in folder: URL
+  ) -> WorkspaceViewModel {
+    let model = WorkspaceViewModel(
+      store: store, reviewProvider: NoReviewProvider(), agentRuntime: runtime,
+      agentPreferences: preferences,
+      agentProfileStore: PersonalAgentProfileStore(
+        directory: folder.appendingPathComponent(".test-profile")))
+    model.setAgentBackgroundEnabled(false)
+    return model
+  }
+
+  private actor ControlledIdeaTitleAgent: AgentRuntime {
+    nonisolated let identifier = "controlled-idea-title-test"
+    enum Failure: Error { case offline }
+
+    struct Request {
+      let turn: AgentTurn
+      let toolCount: Int
+    }
+
+    private(set) var requests: [Request] = []
+    private var continuation: CheckedContinuation<Result<String, Failure>, Never>?
+    var pending: Bool { continuation != nil }
+
+    func run(_ turn: AgentTurn, tools: AgentToolbox) async throws -> String {
+      precondition(continuation == nil, "Only one title request should be outstanding in this test")
+      requests.append(Request(turn: turn, toolCount: tools.descriptors.count))
+      let result = await withCheckedContinuation { continuation = $0 }
+      return try result.get()
+    }
+
+    func reply(_ result: Result<String, Failure>) {
+      let waiting = continuation
+      continuation = nil
+      waiting?.resume(returning: result)
+    }
   }
 
   @MainActor

@@ -260,6 +260,42 @@ struct EditorInteractionTests {
       else { return false }
       return try String(contentsOf: file, encoding: .utf8).contains("新稿落笔。")
     }
+
+    let ideaID = UUID()
+    let idea = "灵感第一段\n第二段🪴"
+    func openIdea(allowCreation: Bool) throws {
+      var result: Result<Void, any Error>?
+      Task { @MainActor in
+        do {
+          try await model.openIdeaDraft(id: ideaID, text: idea, allowCreation: allowCreation)
+          result = .success(())
+        } catch {
+          result = .failure(error)
+        }
+      }
+      try window.waitFor("Opening an idea draft did not finish") { result != nil }
+      try result?.get()
+      try window.waitFor("The editor did not focus the last paragraph of the idea draft") {
+        try window.js(
+          """
+          document.activeElement?.classList.contains('ProseMirror') && (() => {
+            const p = [...document.activeElement.querySelectorAll('p')].at(-1);
+            const sel = window.getSelection();
+            return p?.textContent === '第二段🪴' && sel?.anchorNode?.parentElement === p &&
+              sel.anchorOffset === p.textContent.length;
+          })()
+          """) as? Bool == true
+      }
+    }
+    try openIdea(allowCreation: true)
+    _ = try window.js(
+      "getSelection().collapse(document.activeElement.querySelector('p').firstChild, 0)")
+    try openIdea(allowCreation: false)
+    _ = try window.js("document.execCommand('insertText', false, '接着写。')")
+    try window.waitFor("New text should append to the linked draft") {
+      model.currentArticle?.id == ideaID
+        && model.currentArticle?.blocks.last?.plainText == "第二段🪴接着写。"
+    }
   }
 
   @MainActor private static func checkpoint(

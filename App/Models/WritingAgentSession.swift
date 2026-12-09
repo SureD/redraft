@@ -116,6 +116,11 @@ final class WritingAgentSession: ObservableObject {
     for key in Array(requests.keys) { cancel(key) }
   }
 
+  func suggestIdeaTitle(from sourceText: String) async throws -> String? {
+    guard !stopped, let runtime else { return nil }
+    return try await IdeaTitleSuggestion.generate(from: sourceText, using: runtime)
+  }
+
   private func write(_ value: WritingConversation, key: String) throws {
     guard let profile else { throw SessionError.unavailable }
     try storage.save(value, thread: key, profile: profile.id)

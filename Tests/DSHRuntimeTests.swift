@@ -18,11 +18,12 @@ struct DSHRuntimeTests {
       const evidence = history.includes('checked-by-workspace');
       const resumed = history.includes('resume-this-turn');
       const persona = JSON.stringify(payload.system).includes('writer-owned-identity');
-      fs.appendFileSync(observed, JSON.stringify({tools, persona, evidence, resumed}) + '\n');
+      const ideaTitle = history.includes('河岸标题探针');
+      fs.appendFileSync(observed, JSON.stringify({tools, persona, evidence, resumed, ideaTitle}) + '\n');
       const call = !evidence && !resumed && tools.length;
       const block = call ? {type:'tool_use',id:'call_one',name:tools[0],input:{}} : {type:'text',text:''};
       const delta = call ? {type:'input_json_delta',partial_json:'{}'}
-        : {type:'text_delta',text:evidence ? 'checked-by-workspace' : 'no evidence'};
+        : {type:'text_delta',text:ideaTitle ? '清晨的河岸' : evidence ? 'checked-by-workspace' : 'no evidence'};
       const events = [
         {type:'message_start',message:{id:'test',role:'assistant',type:'message',model:payload.model,
           content:[],usage:{input_tokens:40,output_tokens:1}}},
@@ -115,6 +116,7 @@ struct DSHRuntimeTests {
       let persona: Bool
       let evidence: Bool
       let resumed: Bool
+      let ideaTitle: Bool
     }
     let trace = try Data(contentsOf: observed).split(separator: 10).map {
       try JSONDecoder().decode(Observation.self, from: Data($0))
@@ -125,6 +127,15 @@ struct DSHRuntimeTests {
     try expect(
       trace.last?.tools == [] && trace.last?.resumed == true && trace.last?.evidence == true,
       "Resume in another DSH process with only the new tool snapshot")
+    let suggested = try await IdeaTitleSuggestion.generate(
+      from: "河岸标题探针：我想写一写早晨走过河岸时听见的声音。", using: runtime)
+    try expect(suggested == "清晨的河岸", "The SDK returns a short plain idea title")
+    let titleTrace = try Data(contentsOf: observed).split(separator: 10).map {
+      try JSONDecoder().decode(Observation.self, from: Data($0))
+    }
+    try expect(
+      titleTrace.last?.ideaTitle == true && titleTrace.last?.tools == [],
+      "The title request contains the original idea and exposes no workspace tools")
     do {
       _ = try await runtime.run(
         turn("never", resume: true, sessionID: "session-\(UUID())"), tools: .init())

@@ -4,12 +4,14 @@ import SwiftUI
 
 struct WorkspaceView: View {
   @ObservedObject var model: WorkspaceViewModel
+  var linkedIdeaDraftIDs: Set<UUID> = []
   @State private var revisionToRead: ManuscriptRevisionPreview?
 
   var body: some View {
     HStack(spacing: 0) {
       if showsDocuments {
-        ArticleSidebar(model: model).frame(width: WorkspaceLayout.documentListWidth)
+        ArticleSidebar(model: model, linkedIdeaDraftIDs: linkedIdeaDraftIDs)
+          .frame(width: WorkspaceLayout.documentListWidth)
         columnDivider
       }
       VStack(spacing: 0) {

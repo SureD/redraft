@@ -10,6 +10,8 @@ final class MarkdownFolderLibrary {
   struct Commit {
     let article: LibraryArticle
     let location: URL
+    let hasInitialIdeaTitle: Bool
+    let hasResolvedIdeaTitle: Bool
     fileprivate let bodyHash: String
     fileprivate let recordHash: String?
     fileprivate let assets: [String: FileStamp?]
@@ -51,6 +53,8 @@ final class MarkdownFolderLibrary {
     let pending: ReviewBatch?
     let history: UUID?
     let attachments: [UUID: Attachment]
+    let hasInitialIdeaTitle: Bool?
+    let hasResolvedIdeaTitle: Bool?
   }
 
   private struct Record: Codable {
@@ -60,7 +64,12 @@ final class MarkdownFolderLibrary {
     let previous: Snapshot?
   }
 
+  static let ideaFolderName = "灵感"
+
   let location: URL
+  private var ideaFolder: URL {
+    location.appendingPathComponent(Self.ideaFolderName, isDirectory: true)
+  }
   private let state: URL
   private let fm = FileManager.default
   private let encoder = JSONEncoder()
@@ -149,7 +158,9 @@ final class MarkdownFolderLibrary {
       return Commit(
         article: LibraryArticle(
           document: document, pending: matching.pending, history: try history(matching)),
-        location: file, bodyHash: bodyHash, recordHash: recordHash, assets: assets,
+        location: file, hasInitialIdeaTitle: matching.hasInitialIdeaTitle == true,
+        hasResolvedIdeaTitle: matching.hasResolvedIdeaTitle == true,
+        bodyHash: bodyHash, recordHash: recordHash, assets: assets,
         snapshot: matching)
     }
 
@@ -178,11 +189,48 @@ final class MarkdownFolderLibrary {
     document.marks = [:]
     return Commit(
       article: LibraryArticle(document: document, history: try history(prior)),
-      location: file, bodyHash: bodyHash, recordHash: recordHash, assets: assets, snapshot: nil)
+      location: file, hasInitialIdeaTitle: prior?.hasInitialIdeaTitle == true,
+      hasResolvedIdeaTitle: prior?.hasResolvedIdeaTitle == true,
+      bodyHash: bodyHash, recordHash: recordHash, assets: assets, snapshot: nil)
   }
 
-  func save(_ article: LibraryArticle, replacing previous: Commit?) throws -> Commit {
-    try locked { try write(article, replacing: previous) }
+  func save(
+    _ article: LibraryArticle, replacing previous: Commit?, resolvesIdeaTitle: Bool = false
+  ) throws -> Commit {
+    try locked { try write(article, replacing: previous, resolvesIdeaTitle: resolvesIdeaTitle) }
+  }
+
+  func isInIdeaFolder(_ file: URL) -> Bool { file.path.hasPrefix(ideaFolder.path + "/") }
+
+  func fillInitialIdeaTitle(_ title: String, for previous: Commit) throws {
+    try locked {
+      var article = previous.article
+      let session = try article.makeSession()
+      try session.updateDocument { $0.title = title }
+      article.document = session.document
+      _ = try write(article, replacing: previous, initialIdeaTitle: true)
+    }
+  }
+
+  func insertDraftIfMissing(_ document: Article, cached: [URL: Commit]) throws -> Commit {
+    try locked {
+      let contents = try load(cached: cached)
+      if let existing = contents.commits.first(where: { $0.article.document.id == document.id }) {
+        return existing
+      }
+      for file in contents.unreadable {
+        let associatedID =
+          cached[file]?.article.document.id
+          ?? (try? optionalRead(recordURL(for: file))
+            .map { try decoder.decode(Record.self, from: $0).latest.document.id })
+        if associatedID == document.id {
+          throw FolderError("无法读取这条灵感对应的稿件，请检查稿件文件后重试。")
+        }
+      }
+      let folder = try ensureDirectory(ideaFolder)
+      return try write(
+        LibraryArticle(document: document), replacing: nil, in: folder, initialIdeaTitle: true)
+    }
   }
 
   func importLegacy(_ articles: [LibraryArticle], cached: [URL: Commit]) throws -> Int {
@@ -216,8 +264,12 @@ final class MarkdownFolderLibrary {
     }
   }
 
-  private func write(_ article: LibraryArticle, replacing previous: Commit?) throws -> Commit {
-    let file = try previous?.location ?? availableLocation(for: article.document)
+  private func write(
+    _ article: LibraryArticle, replacing previous: Commit?, in folder: URL? = nil,
+    initialIdeaTitle: Bool = false, resolvesIdeaTitle: Bool = false
+  ) throws -> Commit {
+    let file =
+      try previous?.location ?? availableLocation(for: article.document, in: folder ?? location)
     if let previous { try requireUnchanged(previous) }
     let directory = try ensureDirectory(state.appendingPathComponent("records", isDirectory: true))
     let recordPath = directory.appendingPathComponent(recordURL(for: file).lastPathComponent)
@@ -285,7 +337,9 @@ final class MarkdownFolderLibrary {
     }
     let snapshot = Snapshot(
       bodyHash: bodyHash, document: document, pending: article.pending,
-      history: historyReference, attachments: attachments)
+      history: historyReference, attachments: attachments,
+      hasInitialIdeaTitle: initialIdeaTitle ? true : prior?.hasInitialIdeaTitle,
+      hasResolvedIdeaTitle: resolvesIdeaTitle ? true : prior?.hasResolvedIdeaTitle)
     let record = Record(latest: snapshot, previous: prior)
     let recordBytes = try encoder.encode(record)
     if let previous { try requireUnchanged(previous) }
@@ -312,7 +366,9 @@ final class MarkdownFolderLibrary {
       try? fm.removeItem(at: historyURL(old))
     }
     return Commit(
-      article: article, location: file, bodyHash: bodyHash, recordHash: Self.digest(recordBytes),
+      article: article, location: file, hasInitialIdeaTitle: snapshot.hasInitialIdeaTitle == true,
+      hasResolvedIdeaTitle: snapshot.hasResolvedIdeaTitle == true,
+      bodyHash: bodyHash, recordHash: Self.digest(recordBytes),
       assets: stamps, snapshot: snapshot)
   }
 
@@ -356,7 +412,7 @@ final class MarkdownFolderLibrary {
     return (.init(path: path, hash: hash), try stamp(url))
   }
 
-  private func availableLocation(for article: Article) throws -> URL {
+  private func availableLocation(for article: Article, in folder: URL) throws -> URL {
     let seed = article.title.trimmingCharacters(in: .whitespacesAndNewlines)
     let first = article.blocks.lazy.flatMap { $0.plainText.split(whereSeparator: \.isNewline) }
       .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
@@ -370,11 +426,11 @@ final class MarkdownFolderLibrary {
       name.append(character)
     }
     if name.isEmpty { name = "未命名文章" }
-    var url = location.appendingPathComponent(name).appendingPathExtension("md")
+    var url = folder.appendingPathComponent(name).appendingPathExtension("md")
     var suffix = 1
     while try fileType(url) != nil || fileType(recordURL(for: url)) != nil {
       suffix += 1
-      url = location.appendingPathComponent("\(name) \(suffix)").appendingPathExtension("md")
+      url = folder.appendingPathComponent("\(name) \(suffix)").appendingPathExtension("md")
     }
     return url
   }
@@ -476,6 +532,9 @@ final class MarkdownFolderLibrary {
       throw FolderError("存储目录无法安全使用：\(url.path)")
     }
     try fm.createDirectory(at: url, withIntermediateDirectories: true)
+    guard try fileType(url) == S_IFDIR, url.resolvingSymlinksInPath().path == url.path else {
+      throw FolderError("存储目录无法安全使用：\(url.path)")
+    }
     return url
   }
 
@@ -494,20 +553,41 @@ final class MarkdownFolderLibrary {
   private func publish(
     _ data: Data, to url: URL, replacing: Bool, beforeRename: () throws -> Void = {}
   ) throws {
-    let part = url.deletingLastPathComponent().appendingPathComponent(".redraft-\(UUID()).tmp")
-    defer { try? fm.removeItem(at: part) }
-    try data.write(to: part, options: .withoutOverwriting)
-    if replacing, let mode = try fm.attributesOfItem(atPath: url.path)[.posixPermissions] {
-      try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: part.path)
-    }
-    let handle = try FileHandle(forWritingTo: part)
+    let parent = url.deletingLastPathComponent()
+    guard parent.resolvingSymlinksInPath().path == parent.path else { throw FolderError.conflict }
+    let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard directory >= 0 else { throw posixError() }
+    defer { close(directory) }
+    var original = stat()
+    guard fstat(directory, &original) == 0 else { throw posixError() }
+    let name = url.lastPathComponent
+    let part = ".redraft-\(UUID()).tmp"
+    // Resolve staging and rename against the same directory so replacing a folder with a
+    // symlink cannot redirect an in-progress write.
+    let staged = openat(directory, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o666))
+    guard staged >= 0 else { throw posixError() }
+    defer { unlinkat(directory, part, 0) }
+    let handle = FileHandle(fileDescriptor: staged, closeOnDealloc: true)
     defer { try? handle.close() }
+    if replacing {
+      var existing = stat()
+      guard fstatat(directory, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 else {
+        throw posixError()
+      }
+      guard existing.st_mode & S_IFMT == S_IFREG else { throw FolderError.conflict }
+      guard fchmod(staged, existing.st_mode & 0o7777) == 0 else { throw posixError() }
+    }
+    try handle.write(contentsOf: data)
     try handle.synchronize()
     try beforeRename()
+    var current = stat()
+    guard parent.resolvingSymlinksInPath().path == parent.path, lstat(parent.path, &current) == 0,
+      original.st_dev == current.st_dev, original.st_ino == current.st_ino
+    else { throw FolderError.conflict }
     let result =
       replacing
-      ? rename(part.path, url.path)
-      : renamex_np(part.path, url.path, UInt32(RENAME_EXCL))
+      ? renameat(directory, part, directory, name)
+      : renameatx_np(directory, part, directory, name, UInt32(RENAME_EXCL))
     guard result == 0 else { throw posixError() }
   }
 

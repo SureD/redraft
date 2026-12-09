@@ -3,7 +3,9 @@ import SwiftUI
 
 struct ArticleSidebar: View {
   @ObservedObject var model: WorkspaceViewModel
+  let linkedIdeaDraftIDs: Set<UUID>
   @FocusState private var searchFocused: Bool
+  @State private var ideasExpanded = true
 
   private let itemInset: CGFloat = 8
   private let itemSpacing: CGFloat = 8
@@ -13,6 +15,10 @@ struct ArticleSidebar: View {
 
   var body: some View {
     let results = model.filteredArticles
+    let isSearching = !model.state.articleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+      .isEmpty
+    let showIdeaFolder =
+      !isSearching && (model.libraryLocation != nil || !linkedIdeaDraftIDs.isEmpty)
     VStack(alignment: .leading, spacing: 0) {
       header
       WorkspaceLayout.toolbarDivider
@@ -21,16 +27,10 @@ struct ArticleSidebar: View {
         searchField
           .padding(.horizontal, WorkspaceLayout.toolbarInset)
 
-        if results.isEmpty {
-          emptyState
+        if results.isEmpty && !showIdeaFolder {
+          emptyState(isSearching: isSearching)
         } else {
-          ScrollView {
-            LazyVStack(spacing: 4) {
-              ForEach(results) { article in articleRow(article) }
-            }
-            .padding(.horizontal, WorkspaceLayout.toolbarInset)
-            .padding(.bottom, WorkspaceLayout.toolbarInset)
-          }
+          articleList(results, showIdeaFolder: showIdeaFolder)
         }
       }
       .padding(.top, WorkspaceLayout.toolbarInset)
@@ -40,6 +40,44 @@ struct ArticleSidebar: View {
     .background(PaperTheme.librarySurface)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("文档列表")
+    .onChange(of: model.ideaDraftFocusRequest) { _, request in
+      if request != nil { ideasExpanded = true }
+    }
+    .onChange(of: linkedIdeaDraftIDs) { previous, current in
+      if !current.isSubset(of: previous) { ideasExpanded = true }
+    }
+  }
+
+  private func articleList(_ articles: [ArticleViewState], showIdeaFolder: Bool) -> some View {
+    let ideaIDs =
+      showIdeaFolder
+      ? Set(
+        articles.lazy.map(\.id).filter {
+          linkedIdeaDraftIDs.contains($0) || model.isInIdeaFolder($0)
+        })
+      : []
+    return ScrollView {
+      LazyVStack(spacing: 4) {
+        if showIdeaFolder {
+          DisclosureGroup(isExpanded: $ideasExpanded) {
+            ForEach(articles.filter { ideaIDs.contains($0.id) }) { article in
+              articleRow(article)
+                .padding(.leading, itemIconWidth)
+            }
+          } label: {
+            HStack(spacing: itemSpacing) {
+              itemIcon("folder", color: PaperTheme.secondaryText)
+              Text(WorkspaceStore.ideaFolderName)
+                .font(.system(size: 13, weight: .medium))
+            }
+            .frame(height: itemHeight)
+          }
+        }
+        ForEach(articles.filter { !ideaIDs.contains($0.id) }) { article in articleRow(article) }
+      }
+      .padding(.horizontal, WorkspaceLayout.toolbarInset)
+      .padding(.bottom, WorkspaceLayout.toolbarInset)
+    }
   }
 
   private var header: some View {
@@ -96,10 +134,8 @@ struct ArticleSidebar: View {
     }
   }
 
-  private var emptyState: some View {
-    let isSearching = !model.state.articleQuery
-      .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    return Text(isSearching ? "没有匹配的文档" : "还没有文档")
+  private func emptyState(isSearching: Bool) -> some View {
+    Text(isSearching ? "没有匹配的文档" : "还没有文档")
       .font(.system(size: 13))
       .foregroundStyle(PaperTheme.secondaryText)
       .padding(.leading, WorkspaceLayout.toolbarInset + itemInset + itemIconWidth + itemSpacing)

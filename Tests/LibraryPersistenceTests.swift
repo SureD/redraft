@@ -18,9 +18,87 @@ struct LibraryPersistenceTests {
     try atomicFailureAndRetry(subfolder("faults", in: folder))
     try staleWritersAndTrash(subfolder("conflicts", in: folder))
     try unreadableFilesAndLinks(subfolder("unreadable", in: folder))
+    try ideaDraftsHaveTitlesAndTheirOwnFolder(subfolder("ideas", in: folder))
     try migration(
       subfolder("migration", in: folder), from: folder.appendingPathComponent("legacy.sqlite3"))
-    print("Markdown folder: 8 scenarios passed")
+    print("Markdown folder: 9 scenarios passed")
+  }
+
+  private static func ideaDraftsHaveTitlesAndTheirOwnFolder(_ url: URL) throws {
+    let store = try WorkspaceStore(libraryAt: url)
+    let ideaFolder = url.appendingPathComponent(WorkspaceStore.ideaFolderName, isDirectory: true)
+    let externalFolder = try subfolder("outside-ideas", in: url.deletingLastPathComponent())
+    let source = "\n  给阳台做一张记录卡。每天记一次。\n第二段"
+    let expectedTitle = "给阳台做一张记录卡"
+    let id = UUID()
+
+    try FileManager.default.createSymbolicLink(at: ideaFolder, withDestinationURL: externalFolder)
+    try expectFailure("An idea folder link must never redirect creation outside the library") {
+      _ = try store.prepareIdeaDraft(id: id, text: source, allowCreation: true)
+    }
+    try expect(
+      try FileManager.default.contentsOfDirectory(atPath: externalFolder.path).isEmpty,
+      "Rejecting the destination leaves the target folder untouched")
+    try FileManager.default.removeItem(at: ideaFolder)
+
+    let ordinary = Article(title: expectedTitle, blocks: [DocumentBlock(text: .init(string: "正文"))])
+    try store.insert(ordinary)
+    try store.flush()
+    try expect(
+      try store.prepareIdeaDraft(id: id, text: source, allowCreation: true),
+      "Retry after restoring a usable destination")
+    guard let file = store.articleLocation(for: id) else {
+      throw Failure("Missing idea draft file")
+    }
+    let draft = try requireSession(id, in: store)
+    try expect(
+      draft.document.title == expectedTitle
+        && file.deletingPathExtension().lastPathComponent == expectedTitle
+        && file.deletingLastPathComponent().path
+          == ideaFolder.standardizedFileURL.resolvingSymlinksInPath().path
+        && store.isInIdeaFolder(id) && !store.isInIdeaFolder(ordinary.id),
+      "Use a first-sentence title and group only files physically inside the idea folder")
+    try expect(
+      try String(contentsOf: file, encoding: .utf8).hasPrefix("# \(expectedTitle)\n"),
+      "The title is a real editable Markdown heading")
+
+    let longIdea = UUID()
+    let glyph = "👩🏽‍💻"
+    try expect(
+      try store.prepareIdeaDraft(
+        id: longIdea, text: String(repeating: glyph, count: 40), allowCreation: true),
+      "Unicode titles should be writable")
+    try expect(
+      try requireSession(longIdea, in: store).document.title == String(repeating: glyph, count: 28),
+      "A title cap must keep complete graphemes")
+
+    let legacy = Article(title: "", blocks: [DocumentBlock(text: .init(string: "旧的正文"))])
+    try store.insert(legacy)
+    try store.flush()
+    let originalLocation = store.articleLocation(for: legacy.id)
+    try expect(
+      try store.prepareIdeaDraft(id: legacy.id, text: "原始灵感！其他句子", allowCreation: false),
+      "Explicitly opening an old linked untitled manuscript can fill its title")
+    let reopened = try WorkspaceStore(libraryAt: url)
+    let old = try requireSession(legacy.id, in: reopened)
+    try expect(
+      old.document.title == "原始灵感" && old.document.blocks.first?.plainText == "旧的正文"
+        && originalLocation != nil && reopened.articleLocation(for: legacy.id) == originalLocation
+        && !reopened.isInIdeaFolder(legacy.id),
+      "Backfill once in place while retaining the previously edited body")
+    try old.updateDocument { $0.title = "作者自己的标题" }
+    try reopened.flush()
+    _ = try reopened.prepareIdeaDraft(id: legacy.id, text: source, allowCreation: false)
+    try expect(
+      try requireSession(legacy.id, in: reopened).document.title == "作者自己的标题",
+      "Later openings preserve a custom title")
+    try old.updateDocument { $0.title = "" }
+    try reopened.flush()
+    let coldStart = try WorkspaceStore(libraryAt: url)
+    _ = try coldStart.prepareIdeaDraft(id: legacy.id, text: source, allowCreation: false)
+    try expect(
+      try requireSession(legacy.id, in: coldStart).document.title.isEmpty,
+      "A title intentionally cleared after the one-time backfill remains empty after restart")
   }
 
   private static func blankPaperAndAutosave(_ url: URL) async throws {
