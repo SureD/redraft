@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-12-12",
-  "reviewedSourceHash": "baf537df5a1a90ba34768aa2938a926c0c0caaef509b2ab15f96e2e2d247fe52",
+  "reviewedSourceHash": "3932b8dab3150c4b23349f31e2014c31440012396f790eec1c801fb4b4a82c77",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -204,6 +204,8 @@
       "summary": "工作区按稿件冻结已提交版本，管理独立的手动对话及停笔读稿会话；仅在当前版本匹配时交付修订预览。",
       "files": [
         "App/Workspace/ArticleSidebar.swift",
+        "App/Workspace/WorkspaceView.swift",
+        "App/Workspace/WorkspaceCommands.swift",
         "App/Models/ProofreadingSession.swift",
         "App/Models/WorkspaceState.swift",
         "App/Models/WorkspaceStore.swift",
@@ -238,7 +240,7 @@
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
         "文档列表在宽窄窗口内嵌且可收起，新建与切换保留列表状态",
-        "工具栏显示本机保存状态，可复制实际库路径、在 Finder 中定位及定位当前 Markdown 文件",
+        "工具栏显示保存状态和实际文件名，可复制稿件文件夹路径。点击文件名或右键文档列表中的文章即可在 Finder 中选中对应文件",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
         "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面",
@@ -256,6 +258,18 @@
         {
           "file": "App/ViewModels/WorkspaceViewModel.swift",
           "needle": "final class WorkspaceViewModel:"
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "func revealArticle(_ id: UUID)"
+        },
+        {
+          "file": "App/Workspace/ArticleSidebar.swift",
+          "needle": "model.revealArticle(article.id)"
+        },
+        {
+          "file": "App/Workspace/WorkspaceView.swift",
+          "needle": "articleFileButton(file)"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",

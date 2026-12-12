@@ -11,6 +11,8 @@ struct WorkspaceCommands: Commands {
     if model.libraryLocation != nil {
       CommandGroup(after: .saveItem) {
         Button("立即保存", action: model.saveWriting).keyboardShortcut("s", modifiers: .command)
+        Button("在 Finder 中显示", action: model.revealArticle)
+          .disabled(model.articleLocation == nil || model.state.sheet != nil)
         Divider()
         Button("写完并保存到 Notion", action: model.finishWriting)
           .disabled(

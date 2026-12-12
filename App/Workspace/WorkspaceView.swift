@@ -121,6 +121,9 @@ struct WorkspaceView: View {
           }
         }
       }
+      if let file = model.articleLocation {
+        articleFileButton(file)
+      }
       Spacer(minLength: 8)
       if !inspectorVisible || assistantVisible, model.state.section == .articles {
         switch model.currentArticle?.phase {
@@ -148,6 +151,20 @@ struct WorkspaceView: View {
     .padding(.horizontal, WorkspaceLayout.toolbarInset)
     .frame(height: WorkspaceLayout.toolbarHeight)
     .background(PaperTheme.paper)
+  }
+
+  private func articleFileButton(_ file: URL) -> some View {
+    let name = file.lastPathComponent
+    let help = "在 Finder 中显示\n\(file.path)"
+    return ViewThatFits(in: .horizontal) {
+      ToolbarIcon(title: help, symbol: "folder", text: name, action: model.revealArticle)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(minWidth: 108, idealWidth: 108, maxWidth: 320, alignment: .leading)
+      ToolbarIcon(title: help, symbol: "folder", action: model.revealArticle)
+    }
+    .accessibilityLabel("在 Finder 中显示「\(name)」")
+    .layoutPriority(-1)
   }
 
   private var assistantButton: some View {

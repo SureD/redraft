@@ -8,6 +8,7 @@ struct WorkspaceStateTests {
   @MainActor
   static func main() async throws {
     try articleSelectionAndDeletion()
+    try revealsSavedFilesWithoutChangingTheOpenArticle()
     try unicodeSelectionAndMarking()
     try reviewDecisions()
     try partialAndBulkAdoption()
@@ -31,7 +32,62 @@ struct WorkspaceStateTests {
     try await ideaTitlesUseOnlyTheOriginalInspiration()
     try await ideaTitlesKeepFallbackWhenNoSuggestionIsAvailable()
     try await ideaTitleSuggestionsRespectManualEditsAndShutdown()
-    print("Workspace UI state: 24 scenarios passed")
+    print("Workspace UI state: 25 scenarios passed")
+  }
+
+  @MainActor
+  private static func revealsSavedFilesWithoutChangingTheOpenArticle() throws {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      .resolvingSymlinksInPath()
+    let ideas = folder.appendingPathComponent(WorkspaceStore.ideaFolderName)
+    try fm.createDirectory(at: ideas, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: folder) }
+    let first = folder.appendingPathComponent("原稿 1.md")
+    let second = ideas.appendingPathComponent("原稿 2.MARKDOWN")
+    for file in [first, second] {
+      try "# 同名标题\n\n这是一篇稿件。".write(to: file, atomically: true, encoding: .utf8)
+    }
+    let store = try WorkspaceStore(libraryAt: folder)
+    var revealed: [URL] = []
+    let model = WorkspaceViewModel(
+      store: store, reviewProvider: NoReviewProvider(), selectInFinder: { revealed.append($0) })
+    guard let open = model.articles.first(where: { model.articleLocation(for: $0.id) == first }),
+      let other = model.articles.first(where: { model.articleLocation(for: $0.id) == second })
+    else { throw PaperTestFailure(message: "Expected two independently located files") }
+    model.selectArticle(open.id)
+    model.selectBlock(open.blocks[0].id)
+    model.state.articleQuery = "同名"
+    model.revealArticle(other.id)
+    try expect(
+      revealed == [second] && model.currentArticle?.id == open.id
+        && model.selectedBlock?.id == open.blocks[0].id && model.state.articleQuery == "同名",
+      "Revealing a search result must preserve the active draft, selection and filter")
+
+    model.renameArticle("标题改了，文件名保留")
+    try store.flush()
+    model.revealArticle()
+    try expect(revealed == [second, first], "Reveal the actual stored file after a title change")
+    try fm.moveItem(at: first, to: folder.appendingPathComponent("已改名.md"))
+    model.showSheet(.libraryStorage)
+    model.revealArticle()
+    try expect(
+      revealed.count == 2 && model.state.sheet == nil
+        && model.notice?.contains(first.lastPathComponent) == true
+        && model.notice?.contains("重新读取稿件文件夹") == true,
+      "An external move must offer recovery without opening a stale path")
+
+    model.newArticle()
+    model.revealArticle()
+    try expect(
+      model.articleLocation == nil && revealed.count == 2,
+      "Untouched drafts have no file to reveal")
+    model.renameArticle("新稿")
+    try store.flush()
+    model.revealArticle()
+    try expect(
+      revealed == [second, first, folder.appendingPathComponent("新稿.md")],
+      "The current draft becomes available in Finder after its first save")
   }
 
   @MainActor

@@ -35,6 +35,7 @@ final class WorkspaceViewModel: ObservableObject {
   let publishingQueue: NotionPublishingQueue?
   let notionUnavailable: String?
   private let store: WorkspaceStore
+  private let selectInFinder: (URL) -> Void
   private let reviewProvider: any ReviewProviding
   let agent: WritingAgentSession
   private let proofreading: ProofreadingSession
@@ -57,9 +58,13 @@ final class WorkspaceViewModel: ObservableObject {
     agentDelay: Duration = .seconds(8),
     agentPreferences: UserDefaults = .standard,
     agentProfileStore: PersonalAgentProfileStore? = nil,
-    agentExtensions: WritingAgentExtensions = .init()
+    agentExtensions: WritingAgentExtensions = .init(),
+    selectInFinder: @escaping (URL) -> Void = {
+      NSWorkspace.shared.activateFileViewerSelecting([$0])
+    }
   ) {
     self.store = store
+    self.selectInFinder = selectInFinder
     self.reviewProvider = reviewProvider
     self.publishingQueue = publishingQueue
     self.notionUnavailable = notionUnavailable
@@ -107,9 +112,10 @@ final class WorkspaceViewModel: ObservableObject {
   var currentArticle: ArticleViewState? { currentSession.map(ArticleViewState.init(session:)) }
   var libraryLocation: URL? { store.libraryLocation }
   func isInIdeaFolder(_ id: UUID) -> Bool { store.isInIdeaFolder(id) }
+  func articleLocation(for id: UUID) -> URL? { store.articleLocation(for: id) }
   var articleLocation: URL? {
     guard state.section == .articles, let id = state.selectedArticleID else { return nil }
-    return store.articleLocation(for: id)
+    return articleLocation(for: id)
   }
   var currentSaveStatus: LibrarySaveStatus? {
     guard let id = state.selectedArticleID, state.section == .articles else { return nil }
@@ -168,7 +174,21 @@ final class WorkspaceViewModel: ObservableObject {
   }
 
   func revealArticle() {
-    if let articleLocation { NSWorkspace.shared.activateFileViewerSelecting([articleLocation]) }
+    guard state.section == .articles, let id = state.selectedArticleID else { return }
+    revealArticle(id)
+  }
+
+  func revealArticle(_ id: UUID) {
+    guard let file = articleLocation(for: id) else { return }
+    let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+    guard attributes?[.type] as? FileAttributeType == .typeRegular,
+      file.resolvingSymlinksInPath().path == file.path
+    else {
+      if state.sheet == .libraryStorage { dismissSheet() }
+      showNotice("找不到原文件「\(file.lastPathComponent)」。请在「更多」中选择「重新读取稿件文件夹」。")
+      return
+    }
+    selectInFinder(file)
   }
 
   func reloadFolder(manual: Bool = true) {

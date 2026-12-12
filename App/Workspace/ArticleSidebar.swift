@@ -145,6 +145,7 @@ struct ArticleSidebar: View {
 
   private func articleRow(_ article: ArticleViewState) -> some View {
     let selected = model.state.section == .articles && model.state.selectedArticleID == article.id
+    let file = model.articleLocation(for: article.id)
     return Button {
       model.openArticle(article.id)
     } label: {
@@ -164,10 +165,15 @@ struct ArticleSidebar: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(article.displayTitle)
+    .help(file.map { "\(article.displayTitle)\n\($0.path)" } ?? article.displayTitle)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu {
       Button("打开文章") { model.openArticle(article.id) }
+      if model.libraryLocation != nil {
+        Button("在 Finder 中显示", systemImage: "folder") { model.revealArticle(article.id) }
+          .disabled(file == nil)
+      }
+      Divider()
       Button("移到回收文件夹…", role: .destructive) { confirmDelete(article) }
     }
   }
