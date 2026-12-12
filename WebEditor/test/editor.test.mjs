@@ -73,6 +73,55 @@ function select(page, id, from, to) {
   }, { id, from, to });
 }
 
+test("the caret is centered at the insertion point and extends 1px above and below the font size", async t => {
+  const p = await pageFor(t);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await open(p, [paragraph(a), { id: b, type: "heading", props: { level: 1 }, content: "我的标题" },
+    { id: c, type: "heading", props: { level: 3 }, content: "Redraft 试写" }]);
+  const caret = p.locator(".redraft-caret");
+  async function checkLine() {
+    await p.waitForFunction(() => {
+      const selection = getSelection();
+      const range = selection.getRangeAt(0);
+      const el = range.startContainer;
+      const line = (el.nodeType === Node.TEXT_NODE ? el.parentElement : el).closest(".bn-inline-content");
+      const point = range.getClientRects()[0] ??
+        line.querySelector(".ProseMirror-trailingBreak")?.getBoundingClientRect();
+      const bar = document.querySelector(".redraft-caret")?.getBoundingClientRect();
+      const size = parseFloat(getComputedStyle(line).fontSize);
+      return point && bar && bar.height === size + 2 &&
+        Math.abs(bar.left + bar.width / 2 - point.left) < 0.1 &&
+        Math.abs((bar.top + bar.bottom - point.top - point.bottom) / 2) < 0.1 &&
+        getComputedStyle(line).caretColor === "rgba(0, 0, 0, 0)";
+    });
+  }
+  await checkLine();
+  await p.keyboard.insertText("这一行是中文正文。".repeat(6));
+  await checkLine();
+  const before = await caret.boundingBox();
+  await p.setViewportSize({ width: 459, height: 480 });
+  await checkLine();
+  assert.ok((await caret.boundingBox()).y > before.y);
+  await p.keyboard.press("Enter");
+  await checkLine();
+  await p.keyboard.insertText("继续写");
+  await p.keyboard.press("Shift+Enter");
+  await checkLine();
+  await select(p, c, 3, 3);
+  await checkLine();
+  await select(p, b, 2, 2);
+  await checkLine();
+  assert.ok((await caret.boundingBox()).height > before.height);
+  await select(p, b, 0, 2);
+  await caret.waitFor({ state: "hidden" });
+  await select(p, b, 1, 1);
+  await checkLine();
+  await p.locator(".bn-editor").blur();
+  await caret.waitFor({ state: "hidden" });
+  await p.evaluate(() => window.redraft.configure({ editable: false }));
+  assert.equal(await caret.count(), 0);
+});
+
 test("hydration is silent; UTF-16 selection, review highlights and editability preserve the live editor", async t => {
   const p = await pageFor(t);
   await open(p, [paragraph(a, "甲🍃乙"), paragraph(b, "旁注")], { focus: false });
@@ -213,7 +262,7 @@ test("the Chinese slash menu inserts an editable real table; image panel only of
   const p = await pageFor(t);
   await open(p, [paragraph(a)]);
   assert.equal(await p.locator('.bn-editor .bn-block-content').evaluate(block =>
-    getComputedStyle(block, '::after').content), '"开始写作…"');
+    getComputedStyle(block, '::after').content), '"开始写作，或输入 / 插入内容"');
   await p.keyboard.type("/");
   const menu = p.getByRole("listbox");
   await menu.getByText("表格", { exact: true }).click();
@@ -244,6 +293,91 @@ test("the Chinese slash menu inserts an editable real table; image panel only of
   assert.equal((await changes(p)).at(-1).blocks[0].props.url, asset);
   await p.keyboard.insertText("继续写信");
   assert.equal((await changes(p)).at(-1).blocks.at(-1).content[0].text, "继续写信");
+});
+
+test("the full add button opens searchable block choices below text and reuses a blank paragraph", async t => {
+  const p = await pageFor(t);
+  await open(p, [paragraph(a, "前文"), paragraph(b, "后文")]);
+  const content = id => p.locator(`.bn-block[data-id="${id}"] > .bn-block-content`);
+  await content(a).hover({ position: { x: 12, y: 12 } });
+  await p.getByRole("button", { name: "添加块" }).click({ position: { x: 4, y: 4 } });
+  const choices = p.getByRole("listbox");
+  await choices.waitFor();
+  await p.keyboard.type("todo");
+  await choices.getByText("检查清单", { exact: true }).waitFor();
+  await p.keyboard.press("Enter");
+  await p.keyboard.insertText("新事项");
+  const inserted = (await changes(p)).at(-1).blocks;
+  assert.deepEqual(inserted.map(block => block.type), ["paragraph", "checkListItem", "paragraph"]);
+  assert.equal(inserted[0].id, a);
+  assert.equal(inserted[1].content[0].text, "新事项");
+  assert.equal(inserted[2].id, b);
+
+  await open(p, [paragraph(c)], { token: "blank" });
+  await content(c).hover({ position: { x: 12, y: 12 } });
+  await p.getByRole("button", { name: "添加块" }).click();
+  await choices.getByText("二级标题", { exact: true }).click();
+  const converted = (await changes(p)).at(-1).blocks;
+  assert.deepEqual(converted.map(block => [block.id, block.type]), [[c, "heading"]]);
+  assert.equal(converted[0].props.level, 2);
+});
+
+test("keyboard block actions preserve formatting and nested structure through conversion, duplicate, move and undo", async t => {
+  const p = await pageFor(t);
+  const formatted = [
+    { type: "text", text: "信", styles: { bold: true } },
+    { type: "link", href: "https://example.invalid/letter", content: [{ type: "text", text: "件", styles: { italic: true } }] },
+  ];
+  await open(p, [{ ...paragraph(a, formatted), children: [paragraph(c, "段内补充")] }, paragraph(b, "次段")]);
+  const openActions = async () => {
+    await p.keyboard.press("Shift+F10");
+    await p.getByRole("menuitem", { name: "复制块" }).waitFor();
+  };
+  const latest = async () => (await changes(p)).at(-1).blocks;
+  await openActions();
+  await p.getByRole("menuitem", { name: "转换块类型" }).focus();
+  await p.keyboard.press("ArrowRight");
+  await p.getByRole("menuitem", { name: "二级标题" }).click();
+  const converted = await latest();
+  assert.deepEqual(converted.map(block => [block.id, block.type]), [[a, "heading"], [b, "paragraph"]]);
+  assert.equal(converted[0].props.level, 2);
+  assert.deepEqual(converted[0].content, formatted);
+  assert.equal(converted[0].children[0].id, c);
+
+  await openActions();
+  await p.getByRole("menuitem", { name: "复制块" }).click();
+  const duplicated = await latest();
+  const copy = duplicated[1];
+  assert.match(copy.id, uuid);
+  assert.notEqual(copy.id, a);
+  assert.notEqual(copy.children[0].id, c);
+  assert.deepEqual(copy.content, formatted);
+  assert.deepEqual(copy.children[0].content, converted[0].children[0].content);
+  await openActions();
+  await p.getByRole("menuitem", { name: "下移块" }).click();
+  const moved = await latest();
+  assert.deepEqual(moved.map(block => block.id), [a, b, copy.id]);
+  assert.equal(moved[2].children[0].id, copy.children[0].id);
+  await openActions();
+  await p.getByRole("menuitem", { name: "删除块" }).click();
+  assert.deepEqual(await latest(), converted);
+  await p.keyboard.press(`${mod}+z`);
+  assert.deepEqual(await latest(), moved);
+  await p.keyboard.press(`${mod}+z`);
+  assert.deepEqual(await latest(), duplicated);
+  await p.keyboard.press(`${mod}+z`);
+  assert.deepEqual(await latest(), converted);
+
+  await openActions();
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".bn-editor").evaluate(body => document.activeElement === body), true);
+  await openActions();
+  await p.evaluate(() => window.redraft.configure({ editable: false }));
+  assert.equal(await p.getByRole("menuitem", { name: "复制块" }).count(), 0);
+  await p.evaluate(() => window.redraft.configure({ editable: true }));
+  await p.locator(`.bn-block[data-id="${b}"] > .bn-block-content`).hover();
+  await p.getByRole("button", { name: "块操作" }).click();
+  assert.equal(await p.getByRole("menuitem", { name: "下移块" }).isDisabled(), true);
 });
 
 test("stock formatting toolbar works across a selection; a multiblock deletion undoes as one edit", async t => {
@@ -326,4 +460,48 @@ test("real IME preedit never escapes; the committed change precedes composition 
   assert.match((await changes(p)).at(-1).blocks.at(-1).id, uuid);
   await p.keyboard.press(`${mod}+a`); await p.keyboard.press("Backspace");
   assert.match((await changes(p)).at(-1).blocks[0].id, uuid);
+});
+
+test("heading controls line up in the gutter and wide tables use the whole writing column", async t => {
+  const p = await pageFor(t);
+  await open(p, [
+    { id: a, type: "heading", props: { level: 1 }, content: "长高的标题" },
+    paragraph(b, "正文"),
+    { type: "heading", props: { level: 2 }, content: "节标题" },
+    { id: c, type: "table", content: {
+      type: "tableContent",
+      columnWidths: [300, 300, 300],
+      rows: [{ cells: ["月份", "作物", "状态"].map(text => [{ type: "text", text, styles: {} }]) }],
+    } },
+  ], { focus: false });
+  for (const width of [459, 999]) {
+    await p.setViewportSize({ width, height: 550 });
+    const geometry = await p.evaluate(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const prose = rect('.bn-editor [data-content-type="paragraph"]');
+      const wrapper = rect(".bn-editor .tableWrapper");
+      const table = rect(".bn-editor table");
+      return {
+        proseLeft: prose.left, tableLeft: table.left,
+        proseRight: prose.right, tableRight: table.right,
+        wrapperRight: wrapper.right, pageWidth: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(Math.abs(geometry.tableLeft - geometry.proseLeft) < 1);
+    assert.ok(geometry.tableRight >= geometry.proseRight - 1);
+    assert.ok(geometry.wrapperRight > geometry.proseRight, "table widgets have space in the gutter");
+    assert.equal(geometry.pageWidth, width, "a wide table does not cause page-level horizontal scrolling");
+
+    for (const heading of await p.locator(".bn-editor :is(h1, h2)").all()) {
+      await heading.hover();
+      const { y, height } = await heading.boundingBox();
+      await p.waitForFunction(center => {
+        const gutter = document.querySelector(".redraft-block-tools")?.getBoundingClientRect();
+        return gutter && Math.abs(gutter.y + gutter.height / 2 - center) < 1;
+      }, y + height / 2);
+      const gutter = await p.locator(".redraft-block-tools").boundingBox();
+      assert.ok(gutter.x >= 3, "both buttons clear the viewport edge");
+      assert.ok(gutter.x + gutter.width - 2 <= geometry.proseLeft, "buttons stay outside the text");
+    }
+  }
 });

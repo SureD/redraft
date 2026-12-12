@@ -82,6 +82,8 @@ struct EditorInteractionTests {
       model.currentArticle?.blocks.first?.plainText == original
         && model.currentArticle?.blocks.last?.plainText == "第二段🪴"
     }
+    try checkTitleNavigation(in: window, title: "薄荷手记", firstParagraph: original)
+    _ = try window.js("window.redraft.focus('end')")
     _ = try window.js(
       "document.querySelector('.ProseMirror').dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))"
     )
@@ -120,6 +122,9 @@ struct EditorInteractionTests {
       model.currentArticle?.phase == .ready
     }
     try window.waitForEditor(editable: false)
+    try expect(
+      try window.js("!document.querySelector('.redraft-block-tools')") as? Bool == true,
+      "Read-only review must hide block controls")
     model.enterReview()
     try expect(
       model.currentChange?.blockID == first, "Review must retain the BlockNote paragraph UUID")
@@ -215,8 +220,43 @@ struct EditorInteractionTests {
       "An image handle cannot introduce arbitrary files or non-image bytes")
     try writeInMarkdownFolder(in: window)
     print(
-      "Real BlockNote window: focus, Chinese/emoji, split, undo, IME checkpoint, proofreading, review, local image/table, article switching and Markdown saving passed"
+      "Real BlockNote window: title navigation, block tools, editing, IME, review, media, article switching and Markdown saving passed"
     )
+  }
+
+  @MainActor private static func checkTitleNavigation(
+    in window: OffscreenTestWindow, title: String, firstParagraph: String
+  ) throws {
+    _ = try window.js(
+      """
+      window.redraft.focus('start');
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+        key:'ArrowUp',code:'ArrowUp',bubbles:true,cancelable:true
+      }));
+      """)
+    try window.waitFor("Up at the start of the body must focus the native title") {
+      (window.firstResponder as? NSTextView)?.string == title
+    }
+    guard let fieldEditor = window.firstResponder as? NSTextView,
+      let enter = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+    else { throw PaperTestFailure(message: "Missing native title field editor") }
+    fieldEditor.keyDown(with: enter)
+    try window.waitFor("Return in the title must move the caret to the first paragraph") {
+      try window.js(
+        """
+        (() => {
+          const editor = document.activeElement;
+          const caret = window.getSelection();
+          const first = editor?.querySelector('p');
+          return editor?.classList.contains('ProseMirror') &&
+            first?.textContent === '\(firstParagraph)' &&
+            first.contains(caret.anchorNode) && caret.anchorOffset === 0;
+        })()
+        """) as? Bool == true
+    }
   }
 
   @MainActor private static func writeInMarkdownFolder(in window: OffscreenTestWindow) throws {
@@ -260,6 +300,7 @@ struct EditorInteractionTests {
       else { return false }
       return try String(contentsOf: file, encoding: .utf8).contains("新稿落笔。")
     }
+    try checkBlockTools(model, in: window)
 
     let ideaID = UUID()
     let idea = "灵感第一段\n第二段🪴"
@@ -295,6 +336,75 @@ struct EditorInteractionTests {
     try window.waitFor("New text should append to the linked draft") {
       model.currentArticle?.id == ideaID
         && model.currentArticle?.blocks.last?.plainText == "第二段🪴接着写。"
+    }
+  }
+
+  @MainActor private static func checkBlockTools(
+    _ model: WorkspaceViewModel, in window: OffscreenTestWindow
+  ) throws {
+    _ = try window.js(
+      """
+      (() => {
+        const line = document.querySelector('.ProseMirror p');
+        const rect = line.getBoundingClientRect();
+        line.dispatchEvent(new MouseEvent('mousemove', {
+          bubbles:true,clientX:rect.left+5,clientY:rect.top+5
+        }));
+      })();
+      """)
+    try window.waitFor("The first paragraph must expose the add block button") {
+      try window.js("!!document.querySelector('[aria-label=\"添加块\"]')") as? Bool == true
+    }
+    _ = try window.js("document.querySelector('[aria-label=\"添加块\"]').click()")
+    let headingOption = """
+      [...document.querySelectorAll('[role=option]')].find(
+        option => option.querySelector('.bn-mt-suggestion-menu-item-title')?.textContent === '二级标题'
+      )
+      """
+    try window.waitFor("Add must open the block choices") {
+      try window.js("Boolean(\(headingOption))") as? Bool == true
+    }
+    _ = try window.js("(\(headingOption)).click()")
+    try window.waitFor("Choosing the heading must create a level-two block") {
+      model.currentArticle?.blocks.last?.text.paragraphStyle.kind == .heading(level: 2)
+    }
+    try window.waitFor("Choosing the heading must return focus to the body") {
+      try window.js("document.activeElement?.classList.contains('ProseMirror')") as? Bool == true
+    }
+    _ = try window.js("document.execCommand('insertText',false,'段落结构')")
+    try window.waitFor("Inserting a heading must commit its type and text to the article") {
+      guard let heading = model.currentArticle?.blocks.last else { return false }
+      return heading.text.paragraphStyle.kind == .heading(level: 2) && heading.plainText == "段落结构"
+    }
+    _ = try window.js(
+      """
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+        key:'F10',code:'F10',shiftKey:true,bubbles:true,cancelable:true
+      }));
+      """)
+    try window.waitFor("Shift-F10 must open operations for the heading") {
+      try window.js(
+        "[...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent === '上移块')"
+      ) as? Bool == true
+    }
+    _ = try window.js(
+      "[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent === '上移块').click()"
+    )
+    try window.waitFor("Moving a block must reach the native document") {
+      model.currentArticle?.blocks.first?.plainText == "段落结构"
+    }
+    _ = try window.js(
+      "document.querySelector('.ProseMirror').dispatchEvent(new KeyboardEvent('keydown',{key:'z',code:'KeyZ',keyCode:90,metaKey:true,bubbles:true,cancelable:true}))"
+    )
+    try window.waitFor("One undo must restore the heading's old position") {
+      model.currentArticle?.blocks.last?.plainText == "段落结构"
+    }
+    model.saveWriting()
+    try window.waitFor("The restored heading must be written to disk as Markdown") {
+      guard model.currentSaveStatus == .saved, let file = model.articleLocation else {
+        return false
+      }
+      return try String(contentsOf: file, encoding: .utf8).contains("## 段落结构")
     }
   }
 

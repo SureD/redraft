@@ -1,4 +1,5 @@
 import { getBlockInfoFromNode, getNodeById } from "@blocknote/core";
+import { SuggestionMenu } from "@blocknote/core/extensions";
 import { closeHistory } from "prosemirror-history";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -14,10 +15,12 @@ type ProofreadingEdit = {
   paragraph: string; original: string; replacement: string;
 };
 type Selection = { id: string; location?: number; length?: number };
+type FocusPosition = "start" | "end";
 type Checkpoint = "ready" | "composing" | "importing";
 type Message = { kind: "ready" }
   | { kind: "change"; token: string; blocks: Blocks; version: number; proofreadingID?: string }
   | ({ kind: "selection"; token: string } & Selection)
+  | { kind: "focusTitle"; token: string }
   | { kind: "checkpoint"; id: string; token: string; version: number; status: Checkpoint }
   | { kind: "composition"; token: string; active: boolean } | { kind: "error"; token: string; message: string };
 
@@ -28,7 +31,7 @@ declare global {
       redraftImage: { postMessage(image: { token: string; dataURL: string }): Promise<string> };
     } };
     redraft: {
-      open(data: Open): void; configure(data: Configuration): void; focus(atEnd?: boolean): void;
+      open(data: Open): void; configure(data: Configuration): void; focus(position?: FocusPosition): void;
       checkpoint(token: string, id: string): Promise<boolean>;
       applyProofreading(edit: ProofreadingEdit): boolean; markdown(paths?: Record<string, string>): string;
     };
@@ -80,12 +83,15 @@ class WritingSession {
   }
 
   render() {
-    flushSync(() => root.render(<WritingView key={this.token} editor={this.editor} editable={this.editable} />));
+    flushSync(() => root.render(<WritingView key={this.token} editor={this.editor} editable={this.editable}
+      canUseBlockTools={() => this.editable && !this.composing} />));
   }
 
-  focus(atEnd = false) {
+  focus(position?: FocusPosition) {
     if (!this.editable) return;
-    if (atEnd) this.editor.transact(tr => tr.setSelection(PMSelection.atEnd(tr.doc)).scrollIntoView());
+    if (position) this.editor.transact(tr => tr.setSelection(
+      position === "start" ? PMSelection.atStart(tr.doc) : PMSelection.atEnd(tr.doc),
+    ).scrollIntoView());
     this.editor.focus();
   }
 
@@ -111,9 +117,18 @@ class WritingSession {
       }, compositionSettleMilliseconds);
     }, opts);
     body.addEventListener("keydown", event => {
-      if (event.key !== "ArrowDown" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.isComposing || this.composing || !this.editable) return;
+      if (this.editor.getExtension(SuggestionMenu)?.shown()) return;
       const { doc, selection } = this.editor.prosemirrorState;
+      if (event.key === "ArrowUp") {
+        if (!selection.eq(PMSelection.atStart(doc)) ||
+          !Array.isArray(this.editor.getTextCursorPosition().block.content)) return;
+        event.preventDefault();
+        post({ kind: "focusTitle", token: this.token });
+        return;
+      }
       if (!selection.eq(PMSelection.atEnd(doc))) return;
       const block = this.editor.getTextCursorPosition().block;
       if (block.type !== "table" && block.type !== "image") return;
@@ -330,11 +345,11 @@ window.redraft = {
       next.render();
       old?.editor._tiptapEditor.destroy(); // React has now unmounted its old view.
       next.listen();
-      if (data.focus) next.focus(data.focusAtEnd);
+      if (data.focus) next.focus(data.focusAtEnd ? "end" : undefined);
     } catch (cause) { error(data.token, cause); }
   },
   configure(data) { current?.configure(data); },
-  focus(atEnd) { current?.focus(atEnd); },
+  focus(position) { current?.focus(position); },
   async checkpoint(token, id) {
     if (current?.token !== token) return false;
     return current.checkpoint(id);

@@ -4,18 +4,22 @@ import SwiftUI
 struct WritingView: View {
   @ObservedObject var model: WorkspaceViewModel
   @State private var focusRequest = 0
+  @FocusState private var titleFocused: Bool
 
   var body: some View {
     if let article = model.currentArticle {
       GeometryReader { geometry in
+        let width = geometry.size.width
         VStack(spacing: 0) {
           title(for: article)
-            .frame(width: columnWidth(in: geometry.size.width), alignment: .leading)
+            .font(.system(size: width < 620 ? 32 : 34, weight: .semibold))
+            .frame(width: columnWidth(in: width), alignment: .leading)
             .frame(maxWidth: .infinity)
-            .padding(.top, 36)
-            .padding(.bottom, 16)
+            .padding(.top, min(48, max(32, width * 0.06)))
+            .padding(.bottom, 14)
 
-          BlockNoteEditor(model: model, focusRequest: focusRequest)
+          BlockNoteEditor(
+            model: model, focusRequest: focusRequest, onFocusTitle: { titleFocused = true })
         }
       }
       .background(PaperTheme.paper)
@@ -38,17 +42,17 @@ struct WritingView: View {
           prompt: Text("标题").foregroundStyle(PaperTheme.secondaryText)
         )
         .textFieldStyle(.plain)
+        .focused($titleFocused)
         .accessibilityLabel("文章标题")
         .onSubmit { focusRequest += 1 }
       }
     }
-    .font(.system(size: 30, weight: .semibold))
     .foregroundStyle(PaperTheme.ink)
   }
 
-  // The bundled editor's paper.css uses the same viewport-relative column.
+  // paper.css uses the same viewport-relative column and reserves space for the block controls.
   private func columnWidth(in viewportWidth: CGFloat) -> CGFloat {
-    let inset = min(48, max(40, viewportWidth * 0.08))
-    return min(640, max(0, viewportWidth - 2 * inset))
+    let inset = min(58, max(50, viewportWidth * 0.08))
+    return min(680, max(0, viewportWidth - 2 * inset))
   }
 }

@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-06",
-  "reviewedSourceHash": "a02a56285fe3a4905ca5e7675c18fe3bf86a0638df726a3734a904c1351b269a",
+  "reviewedAt": "2026-12-12",
+  "reviewedSourceHash": "46fea27d334bdf58fbdecebf2095d647f081cd2f136b4507d3bbcd993f8b8ad1",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -93,6 +93,8 @@
         "WebEditor/src/editor.tsx",
         "WebEditor/src/schema.ts",
         "WebEditor/src/view.tsx",
+        "WebEditor/src/block-tools.tsx",
+        "WebEditor/src/caret.ts",
         "WebEditor/src/media.ts",
         "WebEditor/src/clipboard.ts",
         "WebEditor/src/paper.css",
@@ -124,6 +126,9 @@
       ],
       "done": [
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴、斜杠菜单和整篇撤销",
+        "块旁入口插入内容，块菜单转换格式、复制、移动和删除，操作与正文共用撤销历史",
+        "以键盘在原生标题与当前 Web 正文之间切换编辑焦点",
+        "正文与标题块的输入光标在插入点居中，按当前字号上下各延伸 1 点，保留系统选区和组字行为",
         "组字确认后按文章与基准版本提交，保留既有批注的块身份",
         "切换稿件、新建、保存和导出时确认 WebKit 提交版本，等待组字确认并提示仍在进行的输入或图片导入",
         "本地资源加载和图片导入，正文中的图片引用使用资源标识",
@@ -139,7 +144,7 @@
       "evidence": [
         {
           "file": "App/Editor/WritingView.swift",
-          "needle": "BlockNoteEditor(model:"
+          "needle": "onFocusTitle: { titleFocused = true }"
         },
         {
           "file": "App/Editor/BlockNoteEditor.swift",
@@ -148,6 +153,14 @@
         {
           "file": "WebEditor/src/editor.tsx",
           "needle": "class WritingSession"
+        },
+        {
+          "file": "WebEditor/src/block-tools.tsx",
+          "needle": "export function BlockToolsController"
+        },
+        {
+          "file": "WebEditor/src/caret.ts",
+          "needle": "export function attachWritingCaret"
         },
         {
           "file": "App/Editor/EditorImages.swift",

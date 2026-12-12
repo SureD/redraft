@@ -8,6 +8,7 @@ import WebKit
 struct BlockNoteEditor: NSViewRepresentable {
   @ObservedObject var model: WorkspaceViewModel
   let focusRequest: Int
+  let onFocusTitle: () -> Void
   @Environment(\.documentImageResolver) private var imageResolver
 
   func makeCoordinator() -> Coordinator { Coordinator(model: model, resolver: imageResolver) }
@@ -32,6 +33,7 @@ struct BlockNoteEditor: NSViewRepresentable {
   }
 
   func updateNSView(_ web: WKWebView, context: Context) {
+    context.coordinator.onFocusTitle = onFocusTitle
     context.coordinator.synchronize(focusRequest: focusRequest)
   }
 
@@ -68,6 +70,7 @@ struct BlockNoteEditor: NSViewRepresentable {
 
     let model: WorkspaceViewModel
     let images: EditorImages
+    var onFocusTitle: () -> Void = {}
     weak var web: WKWebView?
     private let entry = Bundle.main.url(
       forResource: "index", withExtension: "html", subdirectory: "dist")?
@@ -345,13 +348,13 @@ struct BlockNoteEditor: NSViewRepresentable {
         lastIdeaDraftFocusRequest = ideaFocus?.id
         if !reopened {
           web?.window?.makeFirstResponder(web)
-          call("window.redraft.focus(true)")
+          call("window.redraft.focus('end')")
         }
       } else if let focusRequest, focusRequest != lastFocusRequest {
         lastFocusRequest = focusRequest
         if canWrite {
           web?.window?.makeFirstResponder(web)
-          call("window.redraft.focus()")
+          call("window.redraft.focus('start')")
         }
       }
     }
@@ -387,6 +390,11 @@ struct BlockNoteEditor: NSViewRepresentable {
         return
       }
       switch kind {
+      case "focusTitle":
+        guard !model.isEditorLocked, !model.composingInEditor, model.state.sheet == nil else {
+          return
+        }
+        onFocusTitle()
       case "composition":
         model.composingInEditor = body["active"] as? Bool == true
         if !model.composingInEditor { synchronize() }

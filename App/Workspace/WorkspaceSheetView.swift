@@ -113,7 +113,10 @@ struct WorkspaceSheetView: View {
         shortcut("阅读本轮批注", "⌘ ↩")
         Divider()
         shortcut("粗体 / 斜体 / 下划线", "⌘ B / I / U")
-        shortcut("插入图片、表格等内容", "/")
+        shortcut("打开插入菜单", "/")
+        shortcut("打开当前块的操作菜单", "⇧ F10")
+        shortcut("从标题跳到正文开头", "↩")
+        shortcut("从正文起点回到标题", "↑")
         shortcut("撤销 / 重做（正文）", "⌘ Z / ⌘ ⇧ Z")
         shortcut("显示快捷键", "⌘ /")
       }

@@ -5,20 +5,38 @@
   --ink: #262421;
   --ink-secondary: #65615b;
   --mark: #855333;
+  --danger: #a8322a;
   --menu-surface: #f7f5f0;
   /* Match the column width and adaptive inset in the native WritingView. */
-  --column-width: 640px;
-  --column-inset: clamp(40px, 8vw, 48px);
+  --column-width: 680px;
+  --column-inset: clamp(50px, 8vw, 58px);
   --column-edge: max(var(--column-inset), calc((100vw - var(--column-width)) / 2));
   --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
   --code-font: ui-monospace, "SF Mono", Menlo, monospace;
-  --heading-1: 1.53em;
-  --heading-2: 1.29em;
-  --heading-3: 1.12em;
+  --body-size: 17px;
+  --body-leading: 1.62;
+  --block-padding: 3px;
+  --heading-padding: 18px;
+  --heading-leading: 1.3;
+  --heading-1: 27px;
+  --heading-2: 23px;
+  --heading-3: 20px;
+  --heading-4: 17px;
+  --heading-5: 16px;
+  --heading-6: 15px;
+  --table-handle-lane: 9px;
+  --table-widget-lane: 22px;
+  --table-cell-padding: 5px;
+  --image-upload-padding: 12px;
+  --gutter-control-size: clamp(20px, calc((var(--column-inset) - 10px) / 2), 24px);
+  --gutter-height: 28px;
+  --control-radius: 6px;
+  --popover-radius: 10px;
   --hover-fill: color-mix(in srgb, var(--ink) 6%, var(--menu-surface));
   --selection-fill: color-mix(in srgb, var(--mark) 20%, var(--paper));
   --review-fill: color-mix(in srgb, var(--mark) 9%, var(--paper));
   --line: color-mix(in srgb, var(--ink) 16%, transparent);
+  --popover-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -26,7 +44,9 @@
     --ink: #f1eee9;
     --ink-secondary: #aea9a2;
     --mark: #e2ac81;
+    --danger: #ff8a7f;
     --menu-surface: #222326;
+    --popover-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   }
 }
 html, body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); }
@@ -45,57 +65,189 @@ body { font-family: var(--ui-font); }
   --bn-colors-border: var(--line);
   --bn-colors-side-menu: var(--ink-secondary);
   --bn-font-family: var(--ui-font);
-  --bn-border-radius: 8px;
+  --bn-border-radius: var(--control-radius);
 }
 .redraft-paper .bn-editor {
   box-sizing: border-box;
   min-height: 100vh;
-  padding-block: 0 88px;
+  padding-block: 0 clamp(64px, 12vh, 120px);
   /* The classic scrollbar already occupies part of the trailing margin. */
   padding-inline: var(--column-edge) max(0px, calc(var(--column-edge) + 100% - 100vw));
   border-radius: 0;
   font-family: var(--ui-font);
-  font-size: 17px;
+  font-size: var(--body-size);
   caret-color: var(--mark);
   overflow-wrap: anywhere;
+}
+@media (forced-colors: none) {
+  body:has(> .redraft-caret:not([hidden])) .redraft-paper .bn-editor { caret-color: transparent; }
+  .redraft-caret {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    width: 1.5px;
+    height: calc(1em + 2px);
+    transform: translate(-50%, -50%);
+    border-radius: 1px;
+    background: var(--mark);
+    z-index: 1;
+  }
+}
+@media (forced-colors: active) {
+  .redraft-caret { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .redraft-caret { animation: caret-blink 1.1s step-end infinite; }
+}
+@keyframes caret-blink {
+  55% { opacity: 0; }
 }
 .redraft-paper .bn-editor ::selection,
 .redraft-paper .bn-editor [data-show-selection] { background: var(--selection-fill); color: var(--ink); }
 .redraft-paper .bn-editor a { color: var(--mark); text-underline-offset: 0.15em; }
 .redraft-paper .bn-inline-content code { font-family: var(--code-font); }
-.redraft-paper .bn-block-outer { line-height: 1.65; }
-.redraft-paper .bn-block-content { padding-block: 4px; }
-.redraft-paper .bn-block-content[data-content-type="heading"] { line-height: 1.35; padding-block-start: 16px; }
+.redraft-paper .bn-block-outer { line-height: var(--body-leading); }
+.redraft-paper .bn-block-content { padding-block: var(--block-padding); }
+.redraft-paper .bn-block-content[data-content-type="heading"] {
+  line-height: var(--heading-leading);
+  padding-block-start: var(--heading-padding);
+}
+.redraft-paper .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
+  padding-block-start: var(--block-padding);
+}
 .redraft-paper [data-content-type="heading"]:not([data-level]),
 .redraft-paper [data-content-type="heading"][data-level="1"] { --level: var(--heading-1); }
 .redraft-paper [data-content-type="heading"][data-level="2"] { --level: var(--heading-2); }
 .redraft-paper [data-content-type="heading"][data-level="3"] { --level: var(--heading-3); }
+.redraft-paper [data-content-type="heading"][data-level="4"] { --level: var(--heading-4); }
+.redraft-paper [data-content-type="heading"][data-level="5"] { --level: var(--heading-5); }
+.redraft-paper [data-content-type="heading"][data-level="6"] { --level: var(--heading-6); }
 .redraft-paper [data-prev-level="1"] { --prev-level: var(--heading-1); }
 .redraft-paper [data-prev-level="2"] { --prev-level: var(--heading-2); }
 .redraft-paper [data-prev-level="3"] { --prev-level: var(--heading-3); }
+.redraft-paper [data-prev-level="4"] { --prev-level: var(--heading-4); }
+.redraft-paper [data-prev-level="5"] { --prev-level: var(--heading-5); }
+.redraft-paper [data-prev-level="6"] { --prev-level: var(--heading-6); }
+.redraft-paper .bn-block-content[data-content-type="checkListItem"] > div:has(> input) {
+  height: calc(var(--body-size) * var(--body-leading));
+  display: flex;
+  align-items: center;
+}
+.redraft-paper .bn-block-content[data-content-type="checkListItem"] > div > input { accent-color: var(--mark); }
+.redraft-paper [data-content-type="quote"] blockquote {
+  border-inline-start-color: var(--mark);
+  color: var(--ink-secondary);
+}
 .redraft-paper .bn-visual-media { max-width: 100%; height: auto; }
+.redraft-paper [data-file-block] .bn-file-caption { color: var(--ink-secondary); }
+.redraft-paper [data-file-block] .bn-add-file-button {
+  padding: var(--image-upload-padding);
+  border-radius: var(--control-radius);
+  background: var(--menu-surface);
+  color: var(--ink-secondary);
+}
+.redraft-paper .bn-editor[contenteditable="true"] [data-file-block] .bn-add-file-button:hover {
+  background: var(--hover-fill);
+  color: var(--ink);
+}
 .redraft-paper .bn-editor [data-content-type="table"] .tableWrapper {
   /* Keep the table on the text edge while reserving space for its handles. */
+  --bn-table-handle-size: var(--table-handle-lane);
+  --bn-table-widget-size: var(--table-widget-lane);
   box-sizing: border-box;
+  flex-shrink: 0;
   margin-inline-start: calc(-1 * var(--bn-table-handle-size));
   inline-size: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
 }
-.redraft-paper .bn-editor [data-content-type="table"] :is(th, td) { border-color: var(--line); }
+.redraft-paper .bn-editor [data-content-type="table"] :is(th, td) {
+  border-color: var(--line);
+  padding-block: var(--table-cell-padding);
+}
+.redraft-paper .bn-editor .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after {
+  margin-inline: 0;
+  font-style: normal;
+}
 .redraft-paper .bn-editor[contenteditable="true"] .bn-trailing-block:hover::before {
   content: "点击继续写作";
   font-size: 13px;
   line-height: 30px;
   color: var(--ink-secondary);
 }
-.redraft-paper .bn-side-menu .mantine-UnstyledButton-root:not(.mantine-Menu-item) {
-  inline-size: calc(var(--column-inset) / 2);
-  min-inline-size: 0;
-  padding-inline: 0;
+.redraft-paper .redraft-block-tools {
+  --tool-line: calc(var(--body-size) * var(--body-leading));
+  --tool-top: var(--block-padding);
+  height: var(--gutter-height);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 4px;
+  /* Use the paper's first-line metrics instead of BlockNote's stock heading offsets. */
+  transform: translateY(calc(var(--tool-top) + (var(--tool-line) - var(--gutter-height)) / 2));
 }
-.redraft-paper .bn-side-menu .mantine-UnstyledButton-root:not(.mantine-Menu-item) svg {
-  width: 18px;
-  height: 18px;
+.redraft-paper .redraft-block-tools[data-block-type="heading"] {
+  --tool-top: var(--heading-padding);
+  --tool-line: calc(var(--tool-heading-size, var(--heading-1)) * var(--heading-leading));
 }
+.redraft-paper .redraft-block-tools[data-heading-level="2"] { --tool-heading-size: var(--heading-2); }
+.redraft-paper .redraft-block-tools[data-heading-level="3"] { --tool-heading-size: var(--heading-3); }
+.redraft-paper .redraft-block-tools[data-heading-level="4"] { --tool-heading-size: var(--heading-4); }
+.redraft-paper .redraft-block-tools[data-heading-level="5"] { --tool-heading-size: var(--heading-5); }
+.redraft-paper .redraft-block-tools[data-heading-level="6"] { --tool-heading-size: var(--heading-6); }
+.redraft-paper .redraft-block-tools[data-first-in-group="true"] { --tool-top: var(--block-padding); }
+.redraft-paper .redraft-block-tools[data-block-type="table"] {
+  --tool-top: calc(var(--block-padding) + var(--table-handle-lane) + var(--table-cell-padding));
+}
+.redraft-paper .redraft-block-tools[data-file-empty="true"] {
+  --tool-top: calc(var(--block-padding) + var(--image-upload-padding));
+  --tool-line: 24px;
+}
+.redraft-paper .redraft-block-tools > button {
+  inline-size: var(--gutter-control-size);
+  block-size: var(--gutter-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.redraft-paper .redraft-block-tools > button:hover,
+.redraft-paper .redraft-block-tools > button[aria-expanded="true"] {
+  background: var(--hover-fill);
+  color: var(--ink);
+}
+.redraft-paper .redraft-block-tools > button:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; }
+.redraft-paper .redraft-block-handle[draggable="true"] { cursor: grab; }
+.redraft-paper .redraft-block-handle[draggable="true"]:active { cursor: grabbing; }
+.redraft-paper :is(.bn-suggestion-menu, .redraft-block-menu) {
+  border: 1px solid var(--line);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-shadow);
+  padding: 5px;
+}
+.redraft-paper .redraft-block-menu { min-width: 152px; }
+.redraft-paper .redraft-block-menu .bn-menu-item { min-height: 32px; font-size: 13px; }
+.redraft-paper .redraft-block-menu .redraft-block-delete { color: var(--danger); }
+.redraft-paper .bn-suggestion-menu { max-width: min(280px, calc(100vw - 24px)); }
+.redraft-paper .bn-suggestion-menu-label {
+  padding: 8px 8px 4px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.redraft-paper .bn-suggestion-menu-item:not(.bn-suggestion-menu-item-small) {
+  min-height: 40px;
+  padding: 5px 8px;
+}
+.redraft-paper .bn-mt-suggestion-menu-item-section[data-position="left"] {
+  background: var(--hover-fill);
+  padding: 5px;
+}
+.redraft-paper .bn-mt-suggestion-menu-item-section svg { width: 16px; height: 16px; }
+.redraft-paper .bn-mt-suggestion-menu-item-body { padding-inline-end: 0; }
+.redraft-paper .bn-mt-suggestion-menu-item-subtitle { color: var(--ink-secondary); font-size: 11px; }
 .redraft-paper .bn-panel { max-width: calc(100vw - 24px); }
 @media (prefers-reduced-motion: reduce) {
   .redraft-paper *, .redraft-paper *::before, .redraft-paper *::after { transition-duration: 0s !important; animation-duration: 0s !important; }

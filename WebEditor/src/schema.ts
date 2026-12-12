@@ -11,7 +11,7 @@ import { localHTML } from "./clipboard";
 const image = createImageBlockSpec();
 const schema = BlockNoteSchema.create({ blockSpecs: {
   paragraph: defaultBlockSpecs.paragraph,
-  heading: createHeadingBlockSpec({ levels: [1, 2, 3, 4, 5, 6] }),
+  heading: createHeadingBlockSpec({ levels: [1, 2, 3, 4, 5, 6], allowToggleHeadings: false }),
   bulletListItem: defaultBlockSpecs.bulletListItem,
   numberedListItem: defaultBlockSpecs.numberedListItem,
   checkListItem: defaultBlockSpecs.checkListItem,
@@ -59,7 +59,7 @@ export function createEditor(blocks: Blocks, uploadFile: (file: File) => Promise
   validateImages(blocks);
   return BlockNoteEditor.create({
     schema, initialContent: blocks, uploadFile,
-    dictionary: { ...zh, placeholders: { ...zh.placeholders, default: "开始写作…" } },
+    dictionary: { ...zh, placeholders: { ...zh.placeholders, default: "开始写作，或输入 / 插入内容" } },
     extensions: [documentPolicy], animations: false, selectAllBehavior: "document",
     domAttributes: { editor: { "aria-label": "正文", "aria-multiline": "true", role: "textbox", lang: "zh-CN" } },
     links: {
