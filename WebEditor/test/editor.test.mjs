@@ -258,6 +258,48 @@ test("rich paste preserves nested formatting and links, ignores remote images an
   assert.ok(!(await changes(p)).some(m => m.token === "second"));
 });
 
+test("the slash bar fits one row and keeps the caption, pointer and keyboard selection in sync", async t => {
+  const p = await pageFor(t);
+  await p.setViewportSize({ width: 396, height: 360 });
+  await open(p, [paragraph(a)]);
+  await p.keyboard.type("/");
+  const menu = p.getByRole("listbox", { name: "插入内容" });
+  const options = menu.getByRole("option");
+  await options.first().waitFor();
+  assert.equal(await menu.getAttribute("aria-orientation"), "horizontal");
+  assert.deepEqual(await options.evaluateAll(rows => rows.map(row => row.getAttribute("aria-label"))), [
+    "段落", "一级标题", "二级标题", "三级标题", "无序列表", "有序列表", "检查清单", "引用",
+    "图片", "表格", "四级标题", "五级标题", "六级标题",
+  ]);
+  assert.ok(await menu.evaluate(list => list.scrollWidth <= list.clientWidth &&
+    [...list.children].every(item => item.offsetTop === 0 && item.querySelector("svg"))));
+  const bar = p.locator(".redraft-insert");
+  assert.ok((await bar.boundingBox()).height <= 44);
+  const checkSelection = async name => {
+    const selected = menu.getByRole("option", { name, selected: true });
+    await selected.waitFor();
+    assert.equal(await bar.innerText(), name);
+    assert.equal(await p.locator(".bn-editor").getAttribute("aria-activedescendant"), await selected.getAttribute("id"));
+  };
+  await checkSelection("段落");
+  await p.keyboard.press("ArrowLeft");
+  await checkSelection("六级标题");
+  await p.keyboard.press("ArrowRight");
+  await checkSelection("段落");
+  await menu.getByRole("option", { name: "检查清单" }).hover();
+  await checkSelection("检查清单");
+  await p.keyboard.press("ArrowDown");
+  await checkSelection("引用");
+
+  await p.keyboard.type("h2");
+  await checkSelection("二级标题");
+  assert.equal(await options.count(), 1);
+  assert.ok((await bar.boundingBox()).width < 150);
+  await p.keyboard.press("Enter");
+  await p.locator(".bn-editor h2").waitFor();
+  assert.equal(await p.locator(".bn-editor h2").textContent(), "");
+});
+
 test("the Chinese slash menu inserts an editable real table; image panel only offers local raster upload", async t => {
   const p = await pageFor(t);
   await open(p, [paragraph(a)]);
@@ -265,7 +307,7 @@ test("the Chinese slash menu inserts an editable real table; image panel only of
     getComputedStyle(block, '::after').content), '"开始写作，或输入 / 插入内容"');
   await p.keyboard.type("/");
   const menu = p.getByRole("listbox");
-  await menu.getByText("表格", { exact: true }).click();
+  await menu.getByRole("option", { name: "表格" }).click();
   const cell = p.locator(".bn-editor td").first();
   await cell.click(); await p.keyboard.insertText("表内文字");
   const blocks = (await changes(p)).at(-1).blocks;
@@ -283,7 +325,7 @@ test("the Chinese slash menu inserts an editable real table; image panel only of
   assert.equal(afterTable[1].content[0].text, "表格下文");
   await open(p, [paragraph(b)], { token: "image" });
   await p.keyboard.type("/");
-  await menu.getByText("图片", { exact: true }).click();
+  await menu.getByRole("option", { name: "图片" }).click();
   const input = p.locator("input[type=file]");
   await input.waitFor({ state: "attached" });
   assert.equal(await input.getAttribute("accept"), "image/png,image/jpeg,image/gif,image/webp");
@@ -316,7 +358,7 @@ test("the full add button opens searchable block choices below text and reuses a
   await open(p, [paragraph(c)], { token: "blank" });
   await content(c).hover({ position: { x: 12, y: 12 } });
   await p.getByRole("button", { name: "添加块" }).click();
-  await choices.getByText("二级标题", { exact: true }).click();
+  await choices.getByRole("option", { name: "二级标题" }).click();
   const converted = (await changes(p)).at(-1).blocks;
   assert.deepEqual(converted.map(block => [block.id, block.type]), [[c, "heading"]]);
   assert.equal(converted[0].props.level, 2);

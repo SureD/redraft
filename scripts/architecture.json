@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-12-12",
-  "reviewedSourceHash": "46fea27d334bdf58fbdecebf2095d647f081cd2f136b4507d3bbcd993f8b8ad1",
+  "reviewedSourceHash": "baf537df5a1a90ba34768aa2938a926c0c0caaef509b2ab15f96e2e2d247fe52",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -93,6 +93,7 @@
         "WebEditor/src/editor.tsx",
         "WebEditor/src/schema.ts",
         "WebEditor/src/view.tsx",
+        "WebEditor/src/insert-menu.tsx",
         "WebEditor/src/block-tools.tsx",
         "WebEditor/src/caret.ts",
         "WebEditor/src/media.ts",
@@ -125,8 +126,9 @@
         "ManuscriptRevisionSheet"
       ],
       "done": [
-        "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴、斜杠菜单和整篇撤销",
-        "块旁入口插入内容，块菜单转换格式、复制、移动和删除，操作与正文共用撤销历史",
+        "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴和整篇撤销",
+        "斜杠与块旁「＋」共用横向插入栏，显示当前选项名称，支持输入筛选和方向键选择",
+        "块菜单可转换格式、复制、移动和删除，操作与正文共用撤销历史",
         "以键盘在原生标题与当前 Web 正文之间切换编辑焦点",
         "正文与标题块的输入光标在插入点居中，按当前字号上下各延伸 1 点，保留系统选区和组字行为",
         "组字确认后按文章与基准版本提交，保留既有批注的块身份",
@@ -153,6 +155,10 @@
         {
           "file": "WebEditor/src/editor.tsx",
           "needle": "class WritingSession"
+        },
+        {
+          "file": "WebEditor/src/insert-menu.tsx",
+          "needle": "aria-orientation=\"horizontal\""
         },
         {
           "file": "WebEditor/src/block-tools.tsx",

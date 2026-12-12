@@ -222,7 +222,7 @@ body { font-family: var(--ui-font); }
 .redraft-paper .redraft-block-tools > button:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; }
 .redraft-paper .redraft-block-handle[draggable="true"] { cursor: grab; }
 .redraft-paper .redraft-block-handle[draggable="true"]:active { cursor: grabbing; }
-.redraft-paper :is(.bn-suggestion-menu, .redraft-block-menu) {
+.redraft-paper :is(.redraft-insert, .redraft-block-menu) {
   border: 1px solid var(--line);
   border-radius: var(--popover-radius);
   box-shadow: var(--popover-shadow);
@@ -231,23 +231,82 @@ body { font-family: var(--ui-font); }
 .redraft-paper .redraft-block-menu { min-width: 152px; }
 .redraft-paper .redraft-block-menu .bn-menu-item { min-height: 32px; font-size: 13px; }
 .redraft-paper .redraft-block-menu .redraft-block-delete { color: var(--danger); }
-.redraft-paper .bn-suggestion-menu { max-width: min(280px, calc(100vw - 24px)); }
-.redraft-paper .bn-suggestion-menu-label {
-  padding: 8px 8px 4px;
+.redraft-paper .redraft-insert {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-inline-size: calc(100vw - 16px);
+  padding: 4px;
+  background: var(--menu-surface);
+  font: 13px/20px var(--ui-font);
+  user-select: none;
+}
+.redraft-insert [role="listbox"] {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.redraft-insert [role="option"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  min-inline-size: 24px;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  font: inherit;
   color: var(--ink-secondary);
-  font-size: 12px;
+  cursor: pointer;
 }
-.redraft-paper .bn-suggestion-menu-item:not(.bn-suggestion-menu-item-small) {
-  min-height: 40px;
-  padding: 5px 8px;
-}
-.redraft-paper .bn-mt-suggestion-menu-item-section[data-position="left"] {
+.redraft-insert [role="option"][aria-selected="true"] {
+  color: var(--ink);
   background: var(--hover-fill);
-  padding: 5px;
 }
-.redraft-paper .bn-mt-suggestion-menu-item-section svg { width: 16px; height: 16px; }
-.redraft-paper .bn-mt-suggestion-menu-item-body { padding-inline-end: 0; }
-.redraft-paper .bn-mt-suggestion-menu-item-subtitle { color: var(--ink-secondary); font-size: 11px; }
+.redraft-insert [role="option"]:only-child {
+  display: flex;
+  gap: 6px;
+  inline-size: auto;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.redraft-insert > span[aria-hidden] {
+  box-sizing: content-box;
+  flex: none;
+  inline-size: 4em;
+  margin-inline-start: 2px;
+  border-inline-start: 1px solid var(--line);
+  padding-inline: 4px 2px;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+}
+.redraft-insert [role="status"] {
+  padding: 6px 8px;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+}
+@media (min-width: 440px) {
+  .redraft-insert [data-divider] { margin-inline-start: 9px; }
+  .redraft-insert [data-divider]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -5px;
+    block-size: 16px;
+    inline-size: 1px;
+    background: var(--line);
+  }
+  .redraft-insert > span[aria-hidden] {
+    margin-inline-start: 4px;
+    padding-inline: 8px 6px;
+    font-size: 13px;
+  }
+}
 .redraft-paper .bn-panel { max-width: calc(100vw - 24px); }
 @media (prefers-reduced-motion: reduce) {
   .redraft-paper *, .redraft-paper *::before, .redraft-paper *::after { transition-duration: 0s !important; animation-duration: 0s !important; }

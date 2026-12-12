@@ -357,9 +357,7 @@ struct EditorInteractionTests {
     }
     _ = try window.js("document.querySelector('[aria-label=\"添加块\"]').click()")
     let headingOption = """
-      [...document.querySelectorAll('[role=option]')].find(
-        option => option.querySelector('.bn-mt-suggestion-menu-item-title')?.textContent === '二级标题'
-      )
+      document.querySelector('[role="listbox"][aria-orientation="horizontal"] [role="option"][aria-label="二级标题"]')
       """
     try window.waitFor("Add must open the block choices") {
       try window.js("Boolean(\(headingOption))") as? Bool == true
