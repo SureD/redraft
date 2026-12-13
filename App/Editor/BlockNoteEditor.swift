@@ -9,6 +9,7 @@ struct BlockNoteEditor: NSViewRepresentable {
   @ObservedObject var model: WorkspaceViewModel
   let focusRequest: Int
   let onFocusTitle: () -> Void
+  let onHeaderScroll: (CGFloat) -> Void
   @Environment(\.documentImageResolver) private var imageResolver
 
   func makeCoordinator() -> Coordinator { Coordinator(model: model, resolver: imageResolver) }
@@ -34,6 +35,7 @@ struct BlockNoteEditor: NSViewRepresentable {
 
   func updateNSView(_ web: WKWebView, context: Context) {
     context.coordinator.onFocusTitle = onFocusTitle
+    context.coordinator.onHeaderScroll = onHeaderScroll
     context.coordinator.synchronize(focusRequest: focusRequest)
   }
 
@@ -71,11 +73,14 @@ struct BlockNoteEditor: NSViewRepresentable {
     let model: WorkspaceViewModel
     let images: EditorImages
     var onFocusTitle: () -> Void = {}
+    var onHeaderScroll: (CGFloat) -> Void = { _ in }
     weak var web: WKWebView?
     private let entry = Bundle.main.url(
       forResource: "index", withExtension: "html", subdirectory: "dist")?
       .resolvingSymlinksInPath()
     private var ready = false
+    private var browsing = false
+    private var committingPageChange = false
     private var recoveredProcess = false
     private var needsReload = false
     private var token = UUID().uuidString
@@ -278,7 +283,22 @@ struct BlockNoteEditor: NSViewRepresentable {
     }
 
     func synchronize(focusRequest: Int? = nil) {
-      guard ready, let article = model.currentArticle?.document else { return }
+      // Publishing the session can synchronously refresh SwiftUI before the new base is recorded.
+      guard ready, !committingPageChange, let article = model.currentArticle?.document else {
+        return
+      }
+      let returning = browsing && model.state.presentation != .gallery
+      let hide = model.state.presentation == .gallery
+      if hide && !browsing {
+        // Opacity alone leaves an invisible, editable first responder behind the gallery.
+        if let web, let first = web.window?.firstResponder as? NSView,
+          first === web || first.isDescendant(of: web)
+        {
+          web.window?.makeFirstResponder(nil)
+        }
+        call("document.activeElement?.blur()")
+      }
+      browsing = hide
       let newArticle = base?.id != article.id
       let canWrite = !model.isEditorLocked
       let ideaFocus = model.ideaDraftFocusRequest
@@ -304,14 +324,16 @@ struct BlockNoteEditor: NSViewRepresentable {
           images.reset(to: article.blocks)
           editable = canWrite
           highlighted = nil
-          let focus = focusAtEnd || (canWrite && newArticle && model.state.sheet == nil)
+          let focus =
+            !browsing
+            && (focusAtEnd || (canWrite && (newArticle || returning) && model.state.sheet == nil))
           if focus { web?.window?.makeFirstResponder(web) }
           call(
             "window.redraft.open(payload)",
             [
               "payload": [
                 "token": token, "blocks": blocks, "editable": canWrite, "focus": focus,
-                "focusAtEnd": focusAtEnd,
+                "focusAtEnd": focusAtEnd, "headerHeight": WorkspaceLayout.headerHeight,
               ]
             ])
           reopened = true
@@ -344,12 +366,16 @@ struct BlockNoteEditor: NSViewRepresentable {
             ]
           ])
       }
+      guard !browsing else { return }
       if focusAtEnd {
         lastIdeaDraftFocusRequest = ideaFocus?.id
         if !reopened {
           web?.window?.makeFirstResponder(web)
           call("window.redraft.focus('end')")
         }
+      } else if returning, !reopened, canWrite, model.state.sheet == nil {
+        web?.window?.makeFirstResponder(web)
+        call("window.redraft.focus()")
       } else if let focusRequest, focusRequest != lastFocusRequest {
         lastFocusRequest = focusRequest
         if canWrite {
@@ -390,6 +416,8 @@ struct BlockNoteEditor: NSViewRepresentable {
         return
       }
       switch kind {
+      case "headerScroll":
+        if let offset = body["offset"] as? CGFloat { onHeaderScroll(offset) }
       case "focusTitle":
         guard !model.isEditorLocked, !model.composingInEditor, model.state.sheet == nil else {
           return
@@ -441,6 +469,8 @@ struct BlockNoteEditor: NSViewRepresentable {
           let next = try BlockNoteDocument.decode(
             JSONSerialization.data(withJSONObject: blocks), previous: current.blocks,
             imageData: images.data(for:))
+          committingPageChange = true
+          defer { committingPageChange = false }
           guard model.commitEditorBlocks(next, articleID: current.id, basedOn: current.revisionID)
           else { throw EditingError.invalidDocument }
           pageVersion = version

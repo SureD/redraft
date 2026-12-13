@@ -22,6 +22,7 @@ struct NativeUISnapshots {
     let window = OffscreenTestWindow(
       contentRect: NSRect(x: -8000, y: -8000, width: 1220, height: 820),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.animationBehavior = .none
     window.isReleasedWhenClosed = false
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
@@ -39,7 +40,9 @@ struct NativeUISnapshots {
       host.layoutSubtreeIfNeeded()
       var webImage: NSImage?
       var webFrame: NSRect?
-      if model.state.section == .articles, let article = model.currentArticle {
+      if model.state.section == .articles, model.state.presentation != .gallery,
+        let article = model.currentArticle
+      {
         try window.waitForEditor(editable: !model.isEditorLocked)
         let firstID = article.blocks[0].id.uuidString.lowercased()
         try window.waitFor("Wrong document rendered for \(name)") {
@@ -77,7 +80,17 @@ struct NativeUISnapshots {
       host.cacheDisplay(in: host.bounds, to: rep)
       let image = NSImage(size: size, flipped: false) { frame in
         rep.draw(in: frame)
-        if let webImage, let webFrame { webImage.draw(in: webFrame) }
+        if let webImage, let webFrame {
+          // WebKit is composited separately. Keep the overlaid native title visible.
+          NSGraphicsContext.saveGraphicsState()
+          NSBezierPath(
+            rect: NSRect(
+              x: webFrame.minX, y: webFrame.minY, width: webFrame.width,
+              height: webFrame.height - WorkspaceLayout.headerHeight)
+          ).addClip()
+          webImage.draw(in: webFrame)
+          NSGraphicsContext.restoreGraphicsState()
+        }
         return true
       }
       guard let tiff = image.tiffRepresentation,
@@ -88,14 +101,14 @@ struct NativeUISnapshots {
     }
 
     model.newArticle()
-    try capture("new-article-light", editorWidth: 999)
+    try capture("new-article-light", editorWidth: 992)
     let page = window.web
     let balcony = model.articles.first { $0.title == "阳台的一年" }!
     model.openArticle(balcony.id)
     try window.waitFor("The document list did not open the selected article") {
       model.currentArticle?.id == balcony.id
     }
-    try capture("writing-light", editorWidth: 999)
+    try capture("writing-light", editorWidth: 992)
     try window.waitFor("Tables must start on the same line as body paragraphs") {
       try window.js(
         """
@@ -105,8 +118,8 @@ struct NativeUISnapshots {
         """
       ) as? Bool == true
     }
-    try capture("writing-compact-light", width: 780, height: 560, editorWidth: 559)
-    try capture("writing-compact-dark", width: 780, height: 560, dark: true, editorWidth: 559)
+    try capture("writing-compact-light", width: 780, height: 560, editorWidth: 552)
+    try capture("writing-compact-dark", width: 780, height: 560, dark: true, editorWidth: 552)
     model.state.sidebarVisible = false
     try capture("writing-compact-focused", width: 780, height: 560, editorWidth: 780)
     guard window.web === page else {
@@ -115,21 +128,37 @@ struct NativeUISnapshots {
     model.state.sidebarVisible = true
     let diary = model.articles.first { $0.title == "写日记的第一百天" }!
     model.selectArticle(diary.id)
-    try capture("diary-dark", dark: true, editorWidth: 999)
+    try capture("diary-dark", dark: true, editorWidth: 992)
     let pending = model.articles.first { $0.phase == .ready }!
     model.selectArticle(pending.id)
-    model.enterReview()
-    try capture("annotations-light", editorWidth: 899)
-    try capture("annotations-compact", width: 780, height: 560, editorWidth: 459)
-    try capture("annotations-dark", dark: true, editorWidth: 899)
+    // Offscreen windows may not receive a display tick for inspector transitions.
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { model.enterReview() }
+    try capture("annotations-light", editorWidth: 900)
+    try capture("annotations-compact", width: 780, height: 560, editorWidth: 460)
+    try capture("annotations-dark", dark: true, editorWidth: 900)
     precondition(model.currentArticle?.blocks == pending.blocks)
-    model.state.inspectorVisible = false
-    try capture("review-closed-light", editorWidth: 999)
+    withTransaction(transaction) { model.state.inspectorVisible = false }
+    try capture("review-closed-light", editorWidth: 992)
     model.showExamples()
     try capture("examples-light")
     model.createArticle()
-    try capture("new-article-compact", width: 780, height: 560, editorWidth: 559)
+    try capture("new-article-compact", width: 780, height: 560, editorWidth: 552)
+    model.showGallery()
+    try window.waitFor("Missing gallery") { model.state.presentation == .gallery }
+    try capture("gallery", width: 1000, height: 660)
+    model.showList()
+    try capture("list", width: 1000, height: 660, editorWidth: 521)
+    withTransaction(transaction) {
+      model.state.inspectorTab = .assistant
+      model.state.inspectorVisible = true
+    }
+    try capture("assistant", width: 1000, height: 660, editorWidth: 680)
+    withTransaction(transaction) { model.state.inspectorVisible = false }
+    model.showGallery()
+    try window.waitFor("Missing search gallery") { model.state.presentation == .gallery }
     model.state.articleQuery = "没有匹配的文档示例"
-    try capture("document-search-empty", width: 780, height: 560, editorWidth: 559)
+    try capture("document-search-empty", width: 780, height: 560)
   }
 }

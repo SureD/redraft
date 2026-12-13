@@ -1,53 +1,72 @@
 :root {
   color-scheme: light dark;
   /* Match the native PaperTheme and WritingView. */
-  --paper: #fcfbf8;
-  --ink: #262421;
-  --ink-secondary: #65615b;
-  --mark: #855333;
-  --danger: #a8322a;
-  --menu-surface: #f7f5f0;
-  /* Match the column width and adaptive inset in the native WritingView. */
-  --column-width: 680px;
-  --column-inset: clamp(50px, 8vw, 58px);
-  --column-edge: max(var(--column-inset), calc((100vw - var(--column-width)) / 2));
+  --paper: #fff;
+  --ink: #454545;
+  --ink-secondary: rgb(0 0 0 / 55%);
+  --mark: #fcb827;
+  --link: #996400;
+  --danger: #c83026;
+  --menu-surface: #f6f6f6;
+  --glass-fill: color-mix(in srgb, var(--menu-surface) 80%, transparent);
+  --glass-edge: rgb(255 255 255 / 65%);
+  --column-edge: max(48px, (100vw - 720px) / 2);
   --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
   --code-font: ui-monospace, "SF Mono", Menlo, monospace;
-  --body-size: 17px;
-  --body-leading: 1.62;
-  --block-padding: 3px;
-  --heading-padding: 18px;
-  --heading-leading: 1.3;
-  --heading-1: 27px;
-  --heading-2: 23px;
-  --heading-3: 20px;
-  --heading-4: 17px;
-  --heading-5: 16px;
-  --heading-6: 15px;
+  --body-size: 15px;
+  --body-leading: 1.6;
+  --block-padding: 0px;
+  --paragraph-gap: 4px;
+  --heading-padding: 12px;
+  --heading-leading: 1.35;
+  --heading-1: 22px;
+  --heading-2: 19px;
+  --heading-3: 17px;
+  --heading-4: 16px;
+  --heading-5: 15px;
+  --heading-6: 14px;
   --table-handle-lane: 9px;
   --table-widget-lane: 22px;
   --table-cell-padding: 5px;
   --image-upload-padding: 12px;
-  --gutter-control-size: clamp(20px, calc((var(--column-inset) - 10px) / 2), 24px);
-  --gutter-height: 28px;
+  --gutter-control-size: 20px;
+  --gutter-height: 22px;
+  --gutter-direction: row;
+  --gutter-gap: 4px;
   --control-radius: 6px;
-  --popover-radius: 10px;
+  --popover-radius: 14px;
   --hover-fill: color-mix(in srgb, var(--ink) 6%, var(--menu-surface));
-  --selection-fill: color-mix(in srgb, var(--mark) 20%, var(--paper));
-  --review-fill: color-mix(in srgb, var(--mark) 9%, var(--paper));
+  --selection-fill: color-mix(in srgb, var(--mark) 35%, var(--paper));
+  --review-fill: color-mix(in srgb, var(--mark) 15%, var(--paper));
   --line: color-mix(in srgb, var(--ink) 16%, transparent);
   --popover-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 10%, transparent);
 }
+@media (width < 520px) {
+  :root {
+    --column-edge: 24px;
+    --gutter-control-size: 18px;
+    --gutter-height: 18px;
+    --gutter-direction: column;
+    --gutter-gap: 2px;
+  }
+}
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #1c1d1f;
-    --ink: #f1eee9;
-    --ink-secondary: #aea9a2;
-    --mark: #e2ac81;
-    --danger: #ff8a7f;
-    --menu-surface: #222326;
+    --paper: #1e1e1e;
+    --ink: #dcdcdc;
+    --ink-secondary: rgb(255 255 255 / 60%);
+    --link: var(--mark);
+    --danger: #ff6961;
+    --menu-surface: #303030;
+    --glass-edge: rgb(255 255 255 / 15%);
     --popover-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   }
+}
+@media (prefers-contrast: more) {
+  :root { --ink: CanvasText; --ink-secondary: CanvasText; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --glass-fill: var(--menu-surface); }
 }
 html, body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); }
 body { font-family: var(--ui-font); }
@@ -70,9 +89,8 @@ body { font-family: var(--ui-font); }
 .redraft-paper .bn-editor {
   box-sizing: border-box;
   min-height: 100vh;
-  padding-block: 0 clamp(64px, 12vh, 120px);
-  /* The classic scrollbar already occupies part of the trailing margin. */
-  padding-inline: var(--column-edge) max(0px, calc(var(--column-edge) + 100% - 100vw));
+  padding-block: var(--header-height, 0px) clamp(64px, 12vh, 120px);
+  padding-inline: var(--column-edge);
   border-radius: 0;
   font-family: var(--ui-font);
   font-size: var(--body-size);
@@ -104,13 +122,18 @@ body { font-family: var(--ui-font); }
 }
 .redraft-paper .bn-editor ::selection,
 .redraft-paper .bn-editor [data-show-selection] { background: var(--selection-fill); color: var(--ink); }
-.redraft-paper .bn-editor a { color: var(--mark); text-underline-offset: 0.15em; }
+.redraft-paper .bn-editor a { color: var(--link); text-underline-offset: 0.15em; }
 .redraft-paper .bn-inline-content code { font-family: var(--code-font); }
 .redraft-paper .bn-block-outer { line-height: var(--body-leading); }
+.redraft-paper .bn-editor .bn-block-content { min-height: 0; }
 .redraft-paper .bn-block-content { padding-block: var(--block-padding); }
+.redraft-paper .bn-block-content:is([data-content-type="paragraph"], [data-content-type="quote"]) {
+  padding-block-end: var(--paragraph-gap);
+}
 .redraft-paper .bn-block-content[data-content-type="heading"] {
   line-height: var(--heading-leading);
   padding-block-start: var(--heading-padding);
+  padding-block-end: var(--paragraph-gap);
 }
 .redraft-paper .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
   padding-block-start: var(--block-padding);
@@ -133,7 +156,28 @@ body { font-family: var(--ui-font); }
   display: flex;
   align-items: center;
 }
-.redraft-paper .bn-block-content[data-content-type="checkListItem"] > div > input { accent-color: var(--mark); }
+.redraft-paper .bn-block-content[data-content-type="checkListItem"] > div > input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 5px 0 0;
+  border: 1.25px solid var(--ink-secondary);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.redraft-paper .bn-block-content[data-content-type="checkListItem"] input:checked {
+  background: var(--mark);
+  border-color: var(--mark);
+}
+.redraft-paper .bn-block-content[data-content-type="checkListItem"] input:checked::after {
+  content: "";
+  display: block;
+  width: 3px;
+  height: 7px;
+  border: solid var(--paper);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translate(4px, 1px) rotate(45deg);
+}
 .redraft-paper [data-content-type="quote"] blockquote {
   border-inline-start-color: var(--mark);
   color: var(--ink-secondary);
@@ -159,6 +203,7 @@ body { font-family: var(--ui-font); }
   margin-inline-start: calc(-1 * var(--bn-table-handle-size));
   inline-size: calc(100% + var(--bn-table-handle-size) + var(--bn-table-widget-size));
 }
+.redraft-paper .bn-editor [data-content-type="table"] table { min-width: 100%; }
 .redraft-paper .bn-editor [data-content-type="table"] :is(th, td) {
   border-color: var(--line);
   padding-block: var(--table-cell-padding);
@@ -169,8 +214,8 @@ body { font-family: var(--ui-font); }
 }
 .redraft-paper .bn-editor[contenteditable="true"] .bn-trailing-block:hover::before {
   content: "点击继续写作";
-  font-size: 13px;
-  line-height: 30px;
+  font-size: var(--body-size);
+  line-height: var(--body-leading);
   color: var(--ink-secondary);
 }
 .redraft-paper .redraft-block-tools {
@@ -178,9 +223,9 @@ body { font-family: var(--ui-font); }
   --tool-top: var(--block-padding);
   height: var(--gutter-height);
   display: flex;
+  flex-direction: var(--gutter-direction);
   align-items: center;
-  gap: 2px;
-  padding-inline-end: 4px;
+  padding-inline-end: var(--gutter-gap);
   /* Use the paper's first-line metrics instead of BlockNote's stock heading offsets. */
   transform: translateY(calc(var(--tool-top) + (var(--tool-line) - var(--gutter-height)) / 2));
 }
@@ -202,6 +247,7 @@ body { font-family: var(--ui-font); }
   --tool-line: 24px;
 }
 .redraft-paper .redraft-block-tools > button {
+  flex: none;
   inline-size: var(--gutter-control-size);
   block-size: var(--gutter-height);
   display: flex;
@@ -222,10 +268,12 @@ body { font-family: var(--ui-font); }
 .redraft-paper .redraft-block-tools > button:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; }
 .redraft-paper .redraft-block-handle[draggable="true"] { cursor: grab; }
 .redraft-paper .redraft-block-handle[draggable="true"]:active { cursor: grabbing; }
-.redraft-paper :is(.redraft-insert, .redraft-block-menu) {
+.redraft-paper :is(.redraft-insert, .redraft-block-menu, .bn-toolbar, .bn-panel) {
+  background: var(--glass-fill);
+  backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid var(--line);
   border-radius: var(--popover-radius);
-  box-shadow: var(--popover-shadow);
+  box-shadow: inset 0 1px var(--glass-edge), var(--popover-shadow);
   padding: 5px;
 }
 .redraft-paper .redraft-block-menu { min-width: 152px; }
@@ -237,7 +285,7 @@ body { font-family: var(--ui-font); }
   box-sizing: border-box;
   max-inline-size: calc(100vw - 16px);
   padding: 4px;
-  background: var(--menu-surface);
+  border-radius: 22px;
   font: 13px/20px var(--ui-font);
   user-select: none;
 }
@@ -265,7 +313,8 @@ body { font-family: var(--ui-font); }
 }
 .redraft-insert [role="option"][aria-selected="true"] {
   color: var(--ink);
-  background: var(--hover-fill);
+  border-radius: 16px;
+  background: var(--selection-fill);
 }
 .redraft-insert [role="option"]:only-child {
   display: flex;
@@ -308,6 +357,11 @@ body { font-family: var(--ui-font); }
   }
 }
 .redraft-paper .bn-panel { max-width: calc(100vw - 24px); }
+.redraft-paper .bn-toolbar {
+  max-inline-size: calc(100vw - 12px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
+}
 @media (prefers-reduced-motion: reduce) {
   .redraft-paper *, .redraft-paper *::before, .redraft-paper *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
 }

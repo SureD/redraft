@@ -6,6 +6,7 @@ import {
   UploadTab, getFormattingToolbarItems, useComponentsContext,
   type FilePanelProps, type LinkToolbarProps,
 } from "@blocknote/react";
+import { flip, offset, shift } from "@floating-ui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BlockToolsController } from "./block-tools";
 import { attachWritingCaret } from "./caret";
@@ -22,6 +23,20 @@ function LocalImagePanel({ blockId }: FilePanelProps) {
   return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={name}
     defaultOpenTab={name} setOpenTab={() => {}} tabs={[{ name, tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
 }
+
+// Keep selection controls out of the native title field until it has scrolled away.
+const selectionPlacement = {
+  useFloatingOptions: {
+    middleware: [
+      offset(8),
+      flip(() => {
+        const header = parseFloat(document.getElementById("writing")!.style.getPropertyValue("--header-height")) || 0;
+        return { padding: { top: Math.max(0, header - window.scrollY) + 4, bottom: 4 }, crossAxis: false };
+      }),
+      shift({ padding: 4 }),
+    ],
+  },
+};
 
 function LocalToolbar() {
   return <FormattingToolbar>{getFormattingToolbarItems().filter(item => item.key !== "fileDownloadButton")}</FormattingToolbar>;
@@ -52,8 +67,8 @@ export function WritingView({ editor, editable, canUseBlockTools }: {
     {editable && <>
       <BlockToolsController editor={editor} canUse={canUse} />
       <InsertMenu editor={editor} canUse={canUse} />
-      <FormattingToolbarController formattingToolbar={LocalToolbar} />
-      <LinkToolbarController linkToolbar={EditableLink} />
+      <FormattingToolbarController formattingToolbar={LocalToolbar} floatingUIOptions={selectionPlacement} />
+      <LinkToolbarController linkToolbar={EditableLink} floatingUIOptions={selectionPlacement} />
       <FilePanelController filePanel={LocalImagePanel} />
     </>}
   </BlockNoteView>;

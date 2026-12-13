@@ -109,7 +109,10 @@ struct WorkspaceSheetView: View {
       VStack(spacing: 12) {
         shortcut("新建文章", "⌘ N")
         shortcut("立即保存", "⌘ S")
-        shortcut("切换文档列表", "⌃ ⌘ S")
+        shortcut("搜索稿件", "⇧ ⌘ F")
+        shortcut("切换边栏", "⌃ ⌘ S")
+        shortcut("列表视图", "⌘ 1")
+        shortcut("画廊视图", "⌘ 2")
         shortcut("阅读本轮批注", "⌘ ↩")
         Divider()
         shortcut("粗体 / 斜体 / 下划线", "⌘ B / I / U")

@@ -10,7 +10,7 @@ struct NotionSettingsView: View {
 
   var body: some View {
     if let queue = model.publishingQueue {
-      Text("为 Notion 中的目标页面添加内部集成，然后填写页面链接和集成令牌。Redraft 会在你点「写完」后发送稿件。")
+      Text("为 Notion 中的目标页面添加内部集成，然后填写页面链接和集成令牌。设置好后，从「文件」菜单选择「写完并保存到 Notion」即可发送稿件。")
         .font(.callout).foregroundStyle(PaperTheme.secondaryText)
         .fixedSize(horizontal: false, vertical: true)
       Link(
@@ -77,7 +77,7 @@ struct NotionSettingsView: View {
         try await queue.configure(parent: parent, token: token.isEmpty ? nil : token)
         token = ""
         model.dismissSheet()
-        model.showNotice("Notion 已连接。在稿件中点「写完」即可发送。")
+        model.showNotice("Notion 已连接。打开稿件，选择「文件 → 写完并保存到 Notion」即可发送。")
       } catch {
         self.error = error.localizedDescription
       }

@@ -13,6 +13,7 @@ struct LibraryPersistenceTests {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try await blankPaperAndAutosave(subfolder("drafts", in: folder))
     try await archiveAndReview(subfolder("review", in: folder))
+    try sidebarFolders(subfolder("sidebar", in: folder))
     try externalEditsAndRefresh(subfolder("external", in: folder))
     try externalAttachments(subfolder("attachments", in: folder))
     try atomicFailureAndRetry(subfolder("faults", in: folder))
@@ -21,7 +22,65 @@ struct LibraryPersistenceTests {
     try ideaDraftsHaveTitlesAndTheirOwnFolder(subfolder("ideas", in: folder))
     try migration(
       subfolder("migration", in: folder), from: folder.appendingPathComponent("legacy.sqlite3"))
-    print("Markdown folder: 9 scenarios passed")
+    print("Markdown folder: 10 scenarios passed")
+  }
+
+  private static func sidebarFolders(_ url: URL) throws {
+    let store = try WorkspaceStore(libraryAt: url)
+    let model = WorkspaceViewModel(store: store, reviewProvider: DemoReviewProvider())
+    model.newArticle()
+    model.renameArticle("首页")
+    try store.flush()
+    let original = model.currentArticle!.id
+    model.createFolder(named: "  随笔  ")
+    try expect(
+      model.state.presentation == .gallery && model.state.folder == "随笔"
+        && model.filteredArticles.isEmpty,
+      "A new folder should open its own gallery")
+    model.createArticle()
+    let draft = model.currentArticle!.id
+    try expect(model.filteredArticles.isEmpty, "Blank paper must not create a file")
+    model.renameArticle("小满")
+    try expect(
+      model.filteredArticles.map(\.id) == [draft], "Pending drafts belong in the chosen folder")
+    model.browseFolder(nil)
+    try store.flush()
+    let file = try requireURL(draft, in: store)
+    try expect(
+      file.deletingLastPathComponent().lastPathComponent == "随笔",
+      "Browsing cannot redirect an in-flight save")
+    model.browseFolder("随笔")
+    model.state.articleQuery = "首页"
+    try expect(model.filteredArticles.map(\.id) == [original], "Search reaches all folders")
+    model.openArticle(original)
+    try expect(
+      model.state.presentation == .editor && model.state.articleQuery.isEmpty
+        && model.state.folder == nil,
+      "Opening a search match must reveal its writing surface")
+    model.showList()
+    model.browseFolder("随笔")
+    try expect(
+      model.state.presentation == .list && model.currentArticle?.id == draft,
+      "List and selection must follow the folder")
+    try store.createFolder(named: "空目录")
+    for name in ["../其他", ".redraft", "assets", "attachments", "随笔", "目录/嵌套", "应用.app"] {
+      try expectFailure("Invalid or existing folder: \(name)") {
+        try store.createFolder(named: name)
+      }
+    }
+    let outside = try subfolder("external-target", in: url.deletingLastPathComponent())
+    let shortcut = url.appendingPathComponent("替身")
+    try FileManager.default.createSymbolicLink(at: shortcut, withDestinationURL: outside)
+    let reopened = try WorkspaceStore(libraryAt: url)
+    try expect(
+      Set(reopened.folders) == ["随笔", "空目录"] && reopened.folderName(for: draft) == "随笔",
+      "Expected visible folders after reopening. Found \(reopened.folders) and draft folder \(reopened.folderName(for: draft) ?? "-")"
+    )
+    try reopened.insert(Article(title: "不能写到外面", blocks: [DocumentBlock()]), in: "替身")
+    try expectFailure("Do not save via symbolic links") { try reopened.flush() }
+    try expect(
+      try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty,
+      "No external writes")
   }
 
   private static func ideaDraftsHaveTitlesAndTheirOwnFolder(_ url: URL) throws {

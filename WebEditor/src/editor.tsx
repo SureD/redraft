@@ -8,7 +8,7 @@ import { checkRaster, uploadRaster } from "./media";
 import { createEditor, type Blocks, type Editor } from "./schema";
 import { WritingView } from "./view";
 
-type Open = { token: string; blocks: Blocks; editable: boolean; focus: boolean; focusAtEnd?: boolean };
+type Open = { token: string; blocks: Blocks; editable: boolean; focus: boolean; focusAtEnd?: boolean; headerHeight?: number };
 type Configuration = { editable?: boolean; highlight?: string | null; reveal?: boolean };
 type ProofreadingEdit = {
   token: string; version: number; requestID: string; blockID: string;
@@ -20,6 +20,7 @@ type Checkpoint = "ready" | "composing" | "importing";
 type Message = { kind: "ready" }
   | { kind: "change"; token: string; blocks: Blocks; version: number; proofreadingID?: string }
   | ({ kind: "selection"; token: string } & Selection)
+  | { kind: "headerScroll"; token: string; offset: number }
   | { kind: "focusTitle"; token: string }
   | { kind: "checkpoint"; id: string; token: string; version: number; status: Checkpoint }
   | { kind: "composition"; token: string; active: boolean } | { kind: "error"; token: string; message: string };
@@ -95,9 +96,22 @@ class WritingSession {
     this.editor.focus();
   }
 
-  listen() {
+  listen(headerHeight = 0) {
     const { signal } = this.events;
     const opts = { capture: true, signal };
+    host.style.setProperty("--header-height", headerHeight + "px");
+    window.scrollTo(0, 0);
+    if (headerHeight) {
+      let previous = -1;
+      const syncHeader = () => {
+        const offset = Math.min(headerHeight, Math.max(0, window.scrollY));
+        if (offset === previous) return;
+        previous = offset;
+        post({ kind: "headerScroll", token: this.token, offset });
+      };
+      syncHeader();
+      window.addEventListener("scroll", syncHeader, { signal, passive: true });
+    }
     const body = this.editor.domElement!;
     const off = [
       this.editor.onChange(() => { if (!this.composing) this.publish(); }),
@@ -126,6 +140,7 @@ class WritingSession {
         if (!selection.eq(PMSelection.atStart(doc)) ||
           !Array.isArray(this.editor.getTextCursorPosition().block.content)) return;
         event.preventDefault();
+        window.scrollTo(0, 0);
         post({ kind: "focusTitle", token: this.token });
         return;
       }
@@ -344,7 +359,7 @@ window.redraft = {
       current = next;
       next.render();
       old?.editor._tiptapEditor.destroy(); // React has now unmounted its old view.
-      next.listen();
+      next.listen(data.headerHeight);
       if (data.focus) next.focus(data.focusAtEnd ? "end" : undefined);
     } catch (cause) { error(data.token, cause); }
   },

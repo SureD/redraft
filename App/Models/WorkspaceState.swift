@@ -1,5 +1,6 @@
 import Foundation
 
+enum ArticlePresentation { case editor, gallery, list }
 enum WorkspaceSection: String, CaseIterable { case articles, examples }
 enum InspectorTab: String, CaseIterable { case marks, annotations, provenance, assistant }
 enum ArticlePhase: String { case idle, running, ready }
@@ -24,9 +25,14 @@ struct WorkspaceState {
   var selectedArticleID: UUID? = nil
   var section: WorkspaceSection = .articles
   var sidebarVisible: Bool = true
+  var presentation: ArticlePresentation = .editor
+  var folder: String?
   var inspectorVisible: Bool = false
   var inspectorTab: InspectorTab = .marks
   var articleQuery: String = ""
+  var searchPresented = false
+  var creatingFolder = false
+  var revisionToRead: ManuscriptRevisionPreview?
   var exampleQuery: String = ""
   var exampleFilter: ExampleFilter = .all
   var selectedBlockID: UUID? = nil

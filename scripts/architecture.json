@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-12",
-  "reviewedSourceHash": "3932b8dab3150c4b23349f31e2014c31440012396f790eec1c801fb4b4a82c77",
+  "reviewedAt": "2026-12-13",
+  "reviewedSourceHash": "a23724415faa5e5ebb1126c28fb0963ddcb887d23acae054adfa3a7774316d27",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -34,6 +34,7 @@
         "首次选择写作文件夹，重开时读取该目录，显示目录打开失败和重试",
         "失焦写入已提交稿件，关闭窗口和退出先确认正文；切换前先保存当前文件夹",
         "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标",
+        "统一窗口工具栏、原生侧栏和检查器使用系统材质，新窗口默认 1000 × 660 点",
         "向生产工作区注入 DSH SDK 运行时，切换文件夹和退出时结束旧会话的执行",
         "主窗口关闭时隐去窗口。保存灵感立即同步稿件库，点击历史灵感会关闭 AppKit 面板并唤回原窗口，打开关联稿件"
       ],
@@ -42,6 +43,10 @@
         {
           "file": "App/RedraftApp.swift",
           "needle": "struct RedraftApp: App"
+        },
+        {
+          "file": "App/RedraftApp.swift",
+          "needle": ".windowToolbarStyle(.unified)"
         },
         {
           "file": "App/RedraftApp.swift",
@@ -84,7 +89,7 @@
       "subtitle": "BlockNote · WebKit · SwiftUI",
       "layer": "app",
       "status": "partial",
-      "summary": "原生标题与 BlockNote 正文共用稿纸。修订完成后，作者从现有菜单打开包含完整修订、内容摘要与原句对照的预览，再决定是否另存。",
+      "summary": "原生标题随 BlockNote 正文滚动。选区工具、插入和块操作共用编辑页的撤销历史。支持阅读批注，查看并另存修订稿。",
       "files": [
         "App/Editor/WritingView.swift",
         "App/Editor/BlockNoteEditor.swift",
@@ -129,14 +134,15 @@
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴和整篇撤销",
         "斜杠与块旁「＋」共用横向插入栏，显示当前选项名称，支持输入筛选和方向键选择",
         "块菜单可转换格式、复制、移动和删除，操作与正文共用撤销历史",
-        "以键盘在原生标题与当前 Web 正文之间切换编辑焦点",
+        "以键盘切换标题与正文焦点，按编辑会话同步标题的滚动偏移",
+        "正文列宽最多 720 点，窄窗收紧页边距并将块操作改为纵向排列。提交过程中的同步刷新保留编辑焦点和撤销历史",
         "正文与标题块的输入光标在插入点居中，按当前字号上下各延伸 1 点，保留系统选区和组字行为",
         "组字确认后按文章与基准版本提交，保留既有批注的块身份",
         "切换稿件、新建、保存和导出时确认 WebKit 提交版本，等待组字确认并提示仍在进行的输入或图片导入",
         "本地资源加载和图片导入，正文中的图片引用使用资源标识",
         "标题、正文及图表共用栏线，深浅色和两种滚动条下保持相同边距",
         "主动进入审阅时高亮对应块，已有整轮批注可单独成稿",
-        "稿纸保持清爽，修订完成后从「更多」打开预览，另存副本后可继续写原稿。",
+        "稿纸保持清爽，修订完成后从「工作区」打开预览，另存副本后可继续写原稿。",
         "工具栏和侧栏使用「Draft 助手」。在当前稿件的对话中可以引用选段、追问和确认长期约定。"
       ],
       "next": [
@@ -147,6 +153,14 @@
         {
           "file": "App/Editor/WritingView.swift",
           "needle": "onFocusTitle: { titleFocused = true }"
+        },
+        {
+          "file": "App/Editor/BlockNoteEditor.swift",
+          "needle": "case \"headerScroll\":"
+        },
+        {
+          "file": "App/Editor/BlockNoteEditor.swift",
+          "needle": "guard ready, !committingPageChange,"
         },
         {
           "file": "App/Editor/BlockNoteEditor.swift",
@@ -201,7 +215,7 @@
       "subtitle": "WorkspaceViewModel · WritingAgentSession",
       "layer": "app",
       "status": "implemented",
-      "summary": "工作区按稿件冻结已提交版本，管理独立的手动对话及停笔读稿会话；仅在当前版本匹配时交付修订预览。",
+      "summary": "工作区按窗口保存文件夹、画廊、列表与单篇写作状态。对话和停笔读稿使用独立的助手会话，校验稿件版本后交付修订预览。",
       "files": [
         "App/Workspace/ArticleSidebar.swift",
         "App/Workspace/WorkspaceView.swift",
@@ -229,6 +243,9 @@
         "WorkspaceViewModel",
         "WorkspaceStore",
         "WorkspaceState",
+        "ArticlePresentation",
+        "ArticleSidebar",
+        "ArticleBrowser",
         "ArticleViewState",
         "WorkspaceContentSource",
         "WritingAgentSession",
@@ -239,11 +256,11 @@
       ],
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
-        "文档列表在宽窄窗口内嵌且可收起，新建与切换保留列表状态",
-        "工具栏显示保存状态和实际文件名，可复制稿件文件夹路径。点击文件名或右键文档列表中的文章即可在 Finder 中选中对应文件",
+        "文件夹侧栏可收起，画廊与列表按日期分组，切换浏览方式时保留当前编辑页",
+        "写作时保留文件名和 Draft 助手，保存失败时显示提示。文件名跟随正文栏位置，点击可在 Finder 中定位，右键可共享",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
-        "「写完」先保存本机稿件，查看发送状态并打开已确认的 Notion 页面",
+        "从「文件」菜单导出 Markdown 或保存到 Notion，从「工作区」菜单搜索稿件、复制摘录、查看修订与审阅",
         "停笔后分页读取完整稿件，按文章恢复独立编辑会话，避开正在组字的文本并拒绝过期结果",
         "校验引用原句与检索来源，确认记忆后跨稿使用，明确保存候选 Markdown 时新建独立文章",
         "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。",
@@ -269,7 +286,23 @@
         },
         {
           "file": "App/Workspace/WorkspaceView.swift",
-          "needle": "articleFileButton(file)"
+          "needle": "Button(action: model.revealArticle)"
+        },
+        {
+          "file": "App/Workspace/WorkspaceView.swift",
+          "needle": "private var windowToolbar: some ToolbarContent"
+        },
+        {
+          "file": "App/Workspace/WorkspaceCommands.swift",
+          "needle": "CommandMenu(\"工作区\")"
+        },
+        {
+          "file": "App/Workspace/ArticleSidebar.swift",
+          "needle": "struct ArticleBrowser: View"
+        },
+        {
+          "file": "App/ViewModels/WorkspaceViewModel.swift",
+          "needle": "func browseFolder(_ name: String?)"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",
@@ -644,7 +677,7 @@
       "subtitle": "Markdown 文件 · 相对附件 · 旧稿迁移",
       "layer": "adapters",
       "status": "implemented",
-      "summary": "打开作者选择的文件夹，以 Markdown 文件为正文。保留可重开的附件、改稿历史和批注，检查外部改动。",
+      "summary": "读取和创建稿件目录下的一级文件夹，按新建时选择的目录保存 Markdown。保留附件、改稿历史与批注，检查外部改动。",
       "files": [
         "App/Models/MarkdownFolderLibrary.swift",
         "App/Models/LibraryArticle.swift",
@@ -661,6 +694,7 @@
       ],
       "done": [
         "读取文件夹中的 Markdown，动笔后写入新文件，支持 Finder 定位和重载",
+        "在写入锁内创建子目录，新稿首次保存后沿用原路径，跳过隐藏目录、附件目录、包和符号链接",
         "附件先写入，通过同目录暂存发布正文与附加状态，校验外部文件改动",
         "历史与批注附加状态在原文件夹中可恢复，移出的稿件保存在本地回收目录",
         "旧版 SQLite 仅用于只读迁移，同一旧稿的迁移可以重试",
@@ -671,6 +705,10 @@
         {
           "file": "App/Models/MarkdownFolderLibrary.swift",
           "needle": "_ article: LibraryArticle, replacing previous: Commit?, resolvesIdeaTitle:"
+        },
+        {
+          "file": "App/Models/MarkdownFolderLibrary.swift",
+          "needle": "func createFolder(named name: String) throws"
         },
         {
           "file": "App/Models/WorkspaceStore.swift",
@@ -822,7 +860,7 @@
       "label": "载入和保存本机稿件",
       "evidence": {
         "file": "App/Models/WorkspaceStore.swift",
-        "needle": "try library.save(article, replacing:"
+        "needle": "folderName: draftFolders[id]"
       }
     },
     {

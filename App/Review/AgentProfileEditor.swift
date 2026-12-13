@@ -24,7 +24,7 @@ struct AgentProfileEditor: View {
       }
       Toggle("自动生成修订稿", isOn: $automaticRevisionEnabled)
         .toggleStyle(.switch).controlSize(.small)
-        .help("停笔后准备修订稿，可在“更多”中查看")
+        .help("停笔后准备修订稿，可在“工作区”菜单中查看")
       if let saveError {
         Text(verbatim: saveError).font(.callout).foregroundStyle(PaperTheme.deletion)
       }

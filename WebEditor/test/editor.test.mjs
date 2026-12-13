@@ -96,7 +96,7 @@ test("the caret is centered at the insertion point and extends 1px above and bel
     });
   }
   await checkLine();
-  await p.keyboard.insertText("这一行是中文正文。".repeat(6));
+  await p.keyboard.insertText("这一行是中文正文。".repeat(8));
   await checkLine();
   const before = await caret.boundingBox();
   await p.setViewportSize({ width: 459, height: 480 });
@@ -546,4 +546,67 @@ test("heading controls line up in the gutter and wide tables use the whole writi
       assert.ok(gutter.x + gutter.width - 2 <= geometry.proseLeft, "buttons stay outside the text");
     }
   }
+});
+
+test("the writing column keeps the title clear and scrolls it away with the first line", async t => {
+  const p = await pageFor(t);
+  await p.setViewportSize({ width: 772, height: 608 });
+  await open(p, Array.from({ length: 60 }, () => paragraph(undefined, "窗外的树")), { headerHeight: 64 });
+  assert.deepEqual(await p.evaluate(() => {
+    const [first, second] = document.querySelectorAll(".bn-editor p");
+    const box = first.closest(".bn-block-content").getBoundingClientRect();
+    return [box.x, box.y, box.width, second.getBoundingClientRect().y - box.y, getComputedStyle(first).fontSize];
+  }), [48, 64, 676, 28, "15px"]);
+  await p.locator(".bn-editor p").first().dblclick();
+  const tools = p.locator(".bn-formatting-toolbar");
+  await tools.waitFor();
+  await p.waitForFunction(() => document.querySelector(".bn-formatting-toolbar")?.getBoundingClientRect().y >= 64);
+  await p.setViewportSize({ width: 301, height: 508 });
+  await p.waitForFunction(() => {
+    const toolbar = document.querySelector(".bn-formatting-toolbar")?.getBoundingClientRect();
+    return toolbar && toolbar.x >= 0 && toolbar.right <= innerWidth && toolbar.top >= 64;
+  });
+  await p.evaluate(() => window.scrollTo(0, 200));
+  await p.waitForFunction(() => window.messages.some(m => m.kind === "headerScroll" && m.offset === 64));
+  await open(p, [paragraph(a)], { token: "next", headerHeight: 64 });
+  assert.equal(await p.evaluate(() => window.scrollY), 0);
+});
+
+test("the writing column and block controls reflow without covering the text or losing edits", async t => {
+  const p = await pageFor(t);
+  await open(p, [paragraph(a, "第一行"), paragraph(b, "第二行")], { headerHeight: 64 });
+  const line = p.locator(".bn-editor p").last();
+  await line.click();
+  await p.keyboard.press("End");
+  await p.keyboard.insertText("。");
+  for (const [width, inset, direction] of [
+    [301, 24, "column"], [519, 24, "column"], [520, 48, "row"], [830, 55, "row"], [1309, 294.5, "row"],
+  ]) {
+    await p.setViewportSize({ width, height: 480 });
+    await line.hover();
+    const box = await line.evaluate(el => el.closest(".bn-block-content").getBoundingClientRect().toJSON());
+    assert.equal(box.x, inset);
+    assert.equal(box.width, width - 2 * inset);
+    const tools = p.locator(".redraft-block-tools");
+    await tools.waitFor();
+    await p.waitForFunction(x => {
+      const tools = document.querySelector(".redraft-block-tools");
+      return tools && Math.abs(tools.getBoundingClientRect().right - x) < 1;
+    }, inset);
+    assert.equal(await tools.evaluate(el => getComputedStyle(el).flexDirection), direction);
+    for (const button of await tools.getByRole("button").all()) {
+      const rect = await button.boundingBox();
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= inset);
+    }
+  }
+  await p.keyboard.press("Shift+F10");
+  await p.getByRole("menuitem", { name: "转换块类型" }).focus();
+  await p.keyboard.press("ArrowRight");
+  await p.getByRole("menuitem", { name: "二级标题" }).click();
+  const blocks = (await changes(p)).at(-1).blocks;
+  assert.deepEqual(blocks.map(item => [item.id, item.type]), [[a, "paragraph"], [b, "heading"]]);
+  assert.equal(blocks[1].props.level, 2);
+  await p.keyboard.press(`${mod}+z`);
+  assert.equal((await changes(p)).at(-1).blocks[1].type, "paragraph");
+  assert.equal(await line.textContent(), "第二行。");
 });

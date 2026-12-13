@@ -20,6 +20,7 @@ final class MarkdownFolderLibrary {
 
   struct Contents {
     var commits: [Commit] = []
+    var folders: [String] = []
     var unreadable: Set<URL> = []
     var notice: String?
   }
@@ -89,9 +90,12 @@ final class MarkdownFolderLibrary {
   }
 
   func load(cached: [URL: Commit] = [:]) throws -> Contents {
+    var result = Contents()
     var files: [URL] = []
     var folderError: (any Error)?
-    let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
+    let keys: Set<URLResourceKey> = [
+      .isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .isPackageKey,
+    ]
     guard
       let tree = fm.enumerator(
         at: location, includingPropertiesForKeys: Array(keys),
@@ -107,6 +111,9 @@ final class MarkdownFolderLibrary {
         tree.skipDescendants()
         continue
       }
+      if tree.level == 1, values.isDirectory == true, values.isPackage != true {
+        result.folders.append(url.lastPathComponent)
+      }
       guard values.isRegularFile == true,
         ["md", "markdown", "mdown"].contains(url.pathExtension.lowercased())
       else { continue }
@@ -114,7 +121,6 @@ final class MarkdownFolderLibrary {
     }
     if let folderError { throw folderError }
 
-    var result = Contents()
     for file in files {
       do { result.commits.append(try load(file, cached: cached[file])) } catch {
         result.unreadable.insert(file)
@@ -194,10 +200,37 @@ final class MarkdownFolderLibrary {
       bodyHash: bodyHash, recordHash: recordHash, assets: assets, snapshot: nil)
   }
 
+  private func draftFolder(_ name: String) throws -> URL {
+    let url = location.appendingPathComponent(name, isDirectory: true)
+    guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"),
+      !name.contains("\0"), !isAssetFolder(url), url.lastPathComponent == name,
+      UTType(filenameExtension: url.pathExtension, conformingTo: .directory)?.conforms(to: .package)
+        != true,
+      url.resolvingSymlinksInPath().path == url.path
+    else { throw FolderError("请换一个文件夹名称，不要使用隐藏目录、附件目录或路径。") }
+    return url
+  }
+
+  func createFolder(named name: String) throws {
+    try locked {
+      let url = try draftFolder(name)
+      guard try fileType(url) == nil else { throw FolderError("这里已有同名项目，请换一个名称。") }
+      try fm.createDirectory(at: url, withIntermediateDirectories: false)
+    }
+  }
+
   func save(
-    _ article: LibraryArticle, replacing previous: Commit?, resolvesIdeaTitle: Bool = false
+    _ article: LibraryArticle, replacing previous: Commit?, resolvesIdeaTitle: Bool = false,
+    folderName: String? = nil
   ) throws -> Commit {
-    try locked { try write(article, replacing: previous, resolvesIdeaTitle: resolvesIdeaTitle) }
+    try locked {
+      var folder: URL?
+      if previous == nil, let folderName {
+        folder = try ensureDirectory(draftFolder(folderName))
+      }
+      return try write(
+        article, replacing: previous, in: folder, resolvesIdeaTitle: resolvesIdeaTitle)
+    }
   }
 
   func isInIdeaFolder(_ file: URL) -> Bool { file.path.hasPrefix(ideaFolder.path + "/") }

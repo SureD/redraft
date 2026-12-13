@@ -11,8 +11,8 @@ struct RedraftApp: App {
     Window("Redraft", id: "main") {
       WorkspaceScene(lifecycle: lifecycle, ideas: lifecycle.ideas)
     }
-    .defaultSize(width: 1220, height: 820)
-    .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 1000, height: 660)
+    .windowToolbarStyle(.unified)
     .commands { WorkspaceSceneCommands(lifecycle: lifecycle) }
   }
 }
@@ -71,7 +71,6 @@ private struct WorkspaceScene: View {
       .foregroundStyle(PaperTheme.ink)
       .tint(PaperTheme.accent)
       .background(PaperTheme.paper.ignoresSafeArea())
-      .background(WindowAppearance())
     }
   }
 }

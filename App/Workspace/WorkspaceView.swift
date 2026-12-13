@@ -5,41 +5,104 @@ import SwiftUI
 struct WorkspaceView: View {
   @ObservedObject var model: WorkspaceViewModel
   var linkedIdeaDraftIDs: Set<UUID> = []
-  @State private var revisionToRead: ManuscriptRevisionPreview?
+  @State private var detailWidth: CGFloat = 772
+  @State private var folderName = ""
 
   var body: some View {
-    HStack(spacing: 0) {
-      if showsDocuments {
-        ArticleSidebar(model: model, linkedIdeaDraftIDs: linkedIdeaDraftIDs)
-          .frame(width: WorkspaceLayout.documentListWidth)
-        columnDivider
+    NavigationSplitView(columnVisibility: columns) {
+      ArticleSidebar(model: model)
+    } detail: {
+      HStack(spacing: 0) {
+        if showsList {
+          ArticleBrowser(model: model, gallery: false)
+            .frame(width: listWidth)
+          Divider()
+        }
+        ZStack {
+          manuscript
+            .opacity(browsing ? 0 : 1)
+            .allowsHitTesting(!browsing)
+            .accessibilityHidden(browsing)
+          if browsing {
+            ArticleBrowser(model: model, gallery: true)
+              .searchable(
+                text: $model.state.articleQuery, isPresented: $model.state.searchPresented,
+                placement: .toolbar, prompt: "搜索稿件")
+          }
+        }
       }
-      VStack(spacing: 0) {
-        windowToolbar
-        WorkspaceLayout.toolbarDivider
-        manuscript
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(PaperTheme.paper)
+      .overlay(alignment: .bottom) {
+        if let notice = model.notice { noticeBanner(notice) }
       }
-      if inspectorVisible {
-        columnDivider
-        InspectorView(model: model)
-          .frame(width: 320)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: { width in
+        var resize = Transaction(animation: nil)
+        resize.disablesAnimations = true
+        withTransaction(resize) { detailWidth = width }
       }
+      .navigationTitle(model.state.folder ?? "所有稿件")
+      .toolbar(removing: .title)
+      .toolbar { windowToolbar }
     }
-    .frame(minWidth: 780, minHeight: 532)
-    .foregroundStyle(PaperTheme.ink)
-    .tint(PaperTheme.accent)
+    .navigationSplitViewStyle(.balanced)
+    .inspector(isPresented: inspector) {
+      InspectorView(model: model)
+        .inspectorColumnWidth(min: 300, ideal: 320, max: 450)
+    }
+    .frame(minWidth: 780, minHeight: 560)
     .environment(\.locale, Locale(identifier: "zh_CN"))
-    .background(PaperTheme.paper.ignoresSafeArea())
-    .background(WindowAppearance())
+    .onChange(of: linkedIdeaDraftIDs, initial: true) { _, current in
+      if model.linkedIdeaDraftIDs != current { model.linkedIdeaDraftIDs = current }
+    }
     .sheet(item: $model.state.sheet) { sheet in WorkspaceSheetView(model: model, sheet: sheet) }
-    .sheet(item: $revisionToRead) { preview in
+    .alert("新建文件夹", isPresented: $model.state.creatingFolder) {
+      TextField("名称", text: $folderName)
+      Button("取消", role: .cancel) {}
+      Button("创建") { model.createFolder(named: folderName) }
+        .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .onChange(of: model.state.creatingFolder) { _, presented in
+      if !presented { folderName = "" }
+    }
+    .sheet(item: $model.state.revisionToRead) { preview in
       ManuscriptRevisionSheet(model: model, preview: preview)
     }
   }
 
-  private var columnDivider: some View {
-    Rectangle().fill(PaperTheme.separator).frame(width: 1)
+  private var browsing: Bool {
+    model.state.section == .articles && model.state.presentation == .gallery
   }
+
+  private var showsList: Bool {
+    model.state.section == .articles && model.state.presentation == .list && !inspectorVisible
+  }
+
+  private var inspectorVisible: Bool {
+    !browsing && model.state.inspectorVisible && model.state.section == .articles
+      && model.currentArticle != nil
+  }
+
+  private var inspector: Binding<Bool> {
+    Binding(get: { inspectorVisible }, set: { model.state.inspectorVisible = $0 })
+  }
+
+  private var columns: Binding<NavigationSplitViewVisibility> {
+    Binding(
+      get: { model.state.sidebarVisible && !inspectorVisible ? .all : .detailOnly },
+      set: { visibility in
+        if !inspectorVisible {
+          model.state.sidebarVisible = visibility != .detailOnly
+        } else if visibility == .all {
+          model.state.inspectorVisible = false
+          model.state.sidebarVisible = true
+        }
+      })
+  }
+
+  private var listWidth: CGFloat { min(250, max(176, detailWidth - 300)) }
 
   private var manuscript: some View {
     Group {
@@ -48,222 +111,112 @@ struct WorkspaceView: View {
       } else if model.currentArticle != nil {
         WritingView(model: model)
       } else {
-        VStack(spacing: 16) {
-          Text("选择一篇文章或开始写作").font(.title3.weight(.medium))
-          Button("新建文章", action: model.createArticle).buttonStyle(.borderedProminent)
+        ContentUnavailableView {
+          Label("选择一篇文章或开始写作", systemImage: "note.text")
+        } actions: {
+          Button("新建文章", action: model.createArticle)
         }
-        .padding(24)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(PaperTheme.paper)
-    .overlay(alignment: .bottom) {
-      if let notice = model.notice {
-        noticeBanner(notice)
-      }
-    }
   }
 
   private func noticeBanner(_ message: String) -> some View {
     HStack(spacing: 12) {
-      Text(message)
-        .font(.callout)
-        .fixedSize(horizontal: false, vertical: true)
-      Button(action: model.dismissNotice) {
-        Image(systemName: "xmark").frame(width: 24, height: 24)
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(PaperTheme.secondaryText)
-      .accessibilityLabel("关闭提示")
+      Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+      Button("关闭提示", systemImage: "xmark", action: model.dismissNotice)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background(PaperTheme.reviewSurface, in: RoundedRectangle(cornerRadius: 8))
-    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(PaperTheme.separator))
-    .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .glassEffect(.regular, in: .rect(cornerRadius: 18))
     .frame(maxWidth: 540)
     .padding(16)
   }
 
-  private var inspectorVisible: Bool {
-    model.state.inspectorVisible && model.state.section == .articles && model.currentArticle != nil
+  @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
+    if model.state.section == .examples {
+      ToolbarItem(placement: .navigation) {
+        Button("返回写作", systemImage: "chevron.left") { model.state.section = .articles }
+          .help("返回写作")
+      }
+    } else if browsing {
+      ToolbarItem(placement: .navigation) {
+        Text(model.state.folder ?? "所有稿件")
+          .font(.headline)
+          .lineLimit(1)
+          .padding(.leading, 12)
+      }
+      .sharedBackgroundVisibility(.hidden)
+      ToolbarItem {
+        Button("列表视图", systemImage: "list.bullet", action: model.showList)
+          .help("列表视图 · ⌘1")
+      }
+      ToolbarItem {
+        Button("新建文章", systemImage: "square.and.pencil", action: model.createArticle)
+          .help("新建文章 · ⌘N")
+      }
+    } else if let article = model.currentArticle {
+      // Remeasure only the filename so a long title cannot push the assistant into overflow.
+      ToolbarItem(placement: .navigation) { documentTitle(article).id(detailWidth) }
+        .sharedBackgroundVisibility(.hidden)
+      ToolbarSpacer(.flexible)
+      ToolbarItem(placement: .primaryAction) { assistantButton }
+    }
   }
 
-  private var showsDocuments: Bool {
-    model.state.sidebarVisible && !inspectorVisible
-  }
-
-  private var assistantVisible: Bool {
-    inspectorVisible && model.state.inspectorTab == .assistant
-  }
-
-  private var windowToolbar: some View {
-    HStack(spacing: 8) {
-      if assistantVisible {
-        ToolbarIcon(title: "返回文档列表", symbol: "sidebar.left") {
-          model.state.inspectorVisible = false
-          model.state.sidebarVisible = true
+  private func documentTitle(_ article: ArticleViewState) -> some View {
+    let list = showsList ? listWidth + 1 : 0
+    let inset = WorkspaceLayout.textInset(for: detailWidth - list)
+    // In unified windows the navigation area starts just after the sidebar or window controls.
+    let origin: CGFloat = model.state.sidebarVisible && !inspectorVisible ? 4 : 136
+    let leading = max(12, list + inset - origin)
+    let available = max(72, detailWidth - origin - leading - 152)
+    return HStack(spacing: 8) {
+      if let file = model.articleLocation {
+        Button(action: model.revealArticle) {
+          Text(verbatim: file.lastPathComponent)
+            .truncationMode(.middle)
         }
-      } else if inspectorVisible {
-        ToolbarIcon(title: "关闭审阅", symbol: "chevron.left", text: "关闭审阅") {
-          model.state.inspectorVisible = false
+        .buttonStyle(.plain)
+        .help("在 Finder 中显示\n\(file.path)\n上次修改于\(article.updatedAt.formatted())")
+        .accessibilityLabel("在 Finder 中显示「\(file.lastPathComponent)」")
+        .contextMenu {
+          Button("在 Finder 中显示", action: model.revealArticle)
+          if model.libraryLocation != nil {
+            Button("稿件文件夹…") { model.showSheet(.libraryStorage) }
+          }
+          Divider()
+          ShareLink(item: file)
         }
       } else {
-        if !showsDocuments {
-          ToolbarIcon(title: "显示文档列表 · ⌃⌘S", symbol: "sidebar.left") {
-            model.state.sidebarVisible = true
-          }
-          ToolbarIcon(title: "新建文章 · ⌘N", symbol: "plus", action: model.createArticle)
+        Text(article.displayTitle).foregroundStyle(.secondary)
+      }
+      if case .failed(let message) = model.currentSaveStatus {
+        Button("保存失败", systemImage: "exclamationmark.triangle") {
+          model.showSheet(.libraryStorage)
         }
-        if model.state.section == .examples {
-          ToolbarIcon(title: "返回写作", symbol: "chevron.left", text: "返回写作") {
-            model.state.section = .articles
-          }
-        }
+        .buttonStyle(.plain)
+        .foregroundStyle(PaperTheme.deletion)
+        .help(message)
+        .fixedSize()
       }
-      if let file = model.articleLocation {
-        articleFileButton(file)
-      }
-      Spacer(minLength: 8)
-      if !inspectorVisible || assistantVisible, model.state.section == .articles {
-        switch model.currentArticle?.phase {
-        case .ready:
-          ToolbarIcon(
-            title: "阅读本轮批注", symbol: "text.bubble", text: "待审阅", action: model.enterReview)
-        case .running:
-          ToolbarIcon(
-            title: "查看批注进度", symbol: "clock", text: "批注中", action: model.showReviewScope)
-        default:
-          EmptyView()
-        }
-      }
-      if model.state.section == .articles, model.currentArticle != nil {
-        assistantButton
-      }
-      if let status = model.currentSaveStatus, status != .empty {
-        saveStatusButton(status)
-      }
-      if model.canFinishWriting || model.isFinishingWriting {
-        notionButton
-      }
-      moreMenu
     }
-    .padding(.horizontal, WorkspaceLayout.toolbarInset)
-    .frame(height: WorkspaceLayout.toolbarHeight)
-    .background(PaperTheme.paper)
-  }
-
-  private func articleFileButton(_ file: URL) -> some View {
-    let name = file.lastPathComponent
-    let help = "在 Finder 中显示\n\(file.path)"
-    return ViewThatFits(in: .horizontal) {
-      ToolbarIcon(title: help, symbol: "folder", text: name, action: model.revealArticle)
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .frame(minWidth: 108, idealWidth: 108, maxWidth: 320, alignment: .leading)
-      ToolbarIcon(title: help, symbol: "folder", action: model.revealArticle)
-    }
-    .accessibilityLabel("在 Finder 中显示「\(name)」")
-    .layoutPriority(-1)
+    .font(.system(size: 13, weight: .semibold))
+    .lineLimit(1)
+    .frame(maxWidth: min(420, available), alignment: .leading)
+    .padding(.leading, leading)
   }
 
   private var assistantButton: some View {
-    ToolbarIcon(
-      title: assistantVisible ? "收起 Draft 助手" : "打开 Draft 助手",
-      symbol: "bubble.left", text: "Draft 助手", selected: assistantVisible
-    ) {
-      if assistantVisible {
-        model.state.inspectorVisible = false
-      } else {
-        model.state.inspectorTab = .assistant
-        model.state.inspectorVisible = true
-      }
-    }
-  }
-
-  private func saveStatusButton(_ status: LibrarySaveStatus) -> some View {
-    let label: (text: String, symbol: String) =
-      switch status {
-      case .saving: ("正在保存", "arrow.trianglehead.clockwise")
-      case .saved: ("已保存", "checkmark.circle")
-      case .failed: ("保存失败", "exclamationmark.triangle")
-      case .empty: ("空白新稿", "doc")
-      }
-    let failure: String? = if case .failed(let reason) = status { reason } else { nil }
-    return Button {
-      model.showSheet(.libraryStorage)
-    } label: {
-      Label(label.text, systemImage: label.symbol)
+    let active = inspectorVisible && model.state.inspectorTab == .assistant
+    return Button(action: model.toggleAssistant) {
+      Label("Draft 助手", systemImage: active ? "bubble.left.fill" : "bubble.left")
+        .labelStyle(.titleAndIcon)
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(failure == nil ? PaperTheme.secondaryText : PaperTheme.deletion)
-        .accessibilityLabel(label.text)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 32)
-        .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .help(failure ?? "查看 Markdown 文件在 Finder 中的位置")
-    .accessibilityHint("打开文章存储信息")
-  }
-
-  private var notionButton: some View {
-    let label: (text: String, symbol: String, help: String) =
-      switch model.notionStatus {
-      case .queued: ("等待发送", "clock", "已保存到本机，等待发送到 Notion")
-      case .sending: ("正在发送", "arrow.up.circle", "正在保存到 Notion")
-      case .waiting(let message): ("等待重试", "clock", message)
-      case .needsAttention(let message): ("查看发送状态", "exclamationmark.circle", message)
-      case .published: ("在 Notion 打开", "arrow.up.right.square", "打开已保存的 Notion 页面")
-      case nil: ("写完", "paperplane", "将当前稿件保存到 Notion")
-      }
-    return ToolbarIcon(title: label.help, symbol: label.symbol, text: label.text) {
-      model.finishWriting()
-    }
-    .disabled(model.isFinishingWriting || model.isPublishingToNotion)
-  }
-
-  private var moreMenu: some View {
-    Menu {
-      if let article = model.currentArticle, model.state.section == .articles {
-        if let preview = model.manuscriptRevision {
-          Button("查看修订稿…") { revisionToRead = preview }
-          Divider()
-        }
-        if article.phase == .ready {
-          Button("查看本轮批注", action: model.enterReview)
-        }
-        Button("批注这段…") { model.showSheet(.customMark) }
-          .disabled(model.selectedBlock == nil || model.isEditorLocked)
-        Button("批注范围", action: model.showReviewScope)
-        Button("段落轨迹", action: model.showProvenance).disabled(model.selectedBlock == nil)
-        Divider()
-        Button("复制段落摘录", action: model.copyExcerptForAgent)
-          .disabled(model.agentExcerpt == nil)
-        Button("导出 Markdown 和附件…") { model.exportMarkdown.send() }
-        Divider()
-      }
-      if model.libraryLocation != nil {
-        Button("稿件文件夹…") { model.showSheet(.libraryStorage) }
-        Button("在 Finder 中显示当前稿", action: model.revealArticle)
-          .disabled(model.articleLocation == nil)
-        Button("重新读取稿件文件夹") { model.reloadFolder() }
-        Button("Notion 设置…") { model.showSheet(.notionSettings) }
-        Divider()
-      }
-      Button("改写范例", action: model.openExamples)
-      Button("字数统计") { model.showSheet(.statistics) }.disabled(model.currentArticle == nil)
-      Button("快捷键") { model.showSheet(.shortcuts) }
-      Button("关于 Redraft") { model.showSheet(.about) }
-    } label: {
-      Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
-        .foregroundStyle(PaperTheme.secondaryText)
-        .frame(width: 36, height: 32)
-        .contentShape(Rectangle())
-    }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
-    .fixedSize()
-    .help("更多")
-    .accessibilityLabel("更多")
+    .help(active ? "收起 Draft 助手" : "打开 Draft 助手")
+    .accessibilityAddTraits(active ? .isSelected : [])
   }
 }

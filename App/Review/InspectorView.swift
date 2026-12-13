@@ -24,10 +24,16 @@ struct InspectorView: View {
         }
         Spacer(minLength: 0)
         if model.state.inspectorTab == .assistant {
-          ToolbarIcon(title: "助手设置", symbol: "slider.horizontal.3") {
-            editingProfile = true
-          }
-          .disabled(model.agent.profile == nil)
+          Button("助手设置", systemImage: "slider.horizontal.3") { editingProfile = true }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .help("助手设置")
+            .disabled(model.agent.profile == nil)
+        } else {
+          Button("关闭审阅", systemImage: "xmark") { model.state.inspectorVisible = false }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .help("关闭审阅")
         }
       }
       .padding(.horizontal, WorkspaceLayout.toolbarInset)
@@ -53,7 +59,6 @@ struct InspectorView: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .foregroundStyle(PaperTheme.ink)
-    .background(PaperTheme.reviewSurface)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
     .sheet(isPresented: $editingProfile) {

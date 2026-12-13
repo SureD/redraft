@@ -55,6 +55,7 @@ struct EditorInteractionTests {
       try window.js("document.querySelector('.ProseMirror').textContent.includes('\(original)')")
         as? Bool == true,
       "The old revision must not apply again after undo")
+    try checkWindowControls(in: window, model: model, draft: draft)
     let revision = model.currentArticle!.document.revisionID
     model.renameArticle("薄荷手记")
     model.markBlock(first, instruction: "更简洁")
@@ -69,6 +70,9 @@ struct EditorInteractionTests {
       model.currentArticle?.blocks.last?.plainText == "第二段🪴"
         && model.currentArticle?.blocks.count == 2
     }
+    try expect(
+      try window.js("document.activeElement === window.beforeProofreading") as? Bool == true,
+      "Publishing a new paragraph must preserve the original focused editor and its undo history")
     _ = try window.js(
       "document.querySelector('.ProseMirror').dispatchEvent(new KeyboardEvent('keydown',{key:'z',code:'KeyZ',keyCode:90,metaKey:true,bubbles:true,cancelable:true}))"
     )
@@ -222,6 +226,60 @@ struct EditorInteractionTests {
     print(
       "Real BlockNote window: title navigation, block tools, editing, IME, review, media, article switching and Markdown saving passed"
     )
+  }
+
+  @MainActor private static func checkWindowControls(
+    in window: OffscreenTestWindow, model: WorkspaceViewModel, draft: UUID
+  ) throws {
+    let page = window.web
+    try expect(
+      try window.js(
+        """
+        (() => {
+          const p = document.querySelector('.bn-editor p');
+          const r = p.getBoundingClientRect();
+          return r.left === (innerWidth - 720) / 2 && r.top === 64 &&
+            getComputedStyle(p).fontSize === '15px' && getComputedStyle(p).lineHeight === '24px';
+        })()
+        """) as? Bool == true,
+      "The first line must start below the native title and use the writing column")
+    model.showGallery()
+    try window.waitFor("The gallery must not leave an invisible editor accepting keystrokes") {
+      guard model.state.presentation == .gallery else { return false }
+      return try window.js("!document.activeElement?.classList.contains('ProseMirror')") as? Bool
+        == true
+    }
+    model.openArticle(draft)
+    try window.waitFor("Opening the same article must restore keyboard focus") {
+      try window.js("document.activeElement === window.beforeProofreading") as? Bool == true
+    }
+    model.showList()
+    try window.waitFor("The article list must fit beside the same editor") {
+      model.state.presentation == .list && (window.web?.bounds.width ?? 0) < 700
+    }
+    try window.waitFor("The list must let the text use a full column beside the block controls") {
+      try window.js("document.querySelector('.bn-editor p').getBoundingClientRect().left === 48")
+        as? Bool == true
+    }
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { model.toggleAssistant() }
+    try window.waitFor("The assistant must keep the same editor and article") {
+      model.state.inspectorVisible && model.state.inspectorTab == .assistant
+        && model.currentArticle?.id == draft && window.web === page
+        && (window.web?.bounds.width ?? 0) > 700
+    }
+    withTransaction(transaction) { model.toggleAssistant() }
+    try window.waitFor("Closing the assistant must restore the list") {
+      !model.state.inspectorVisible && model.state.presentation == .list
+        && (window.web?.bounds.width ?? 0) < 700
+    }
+    model.state.presentation = .editor
+    try window.waitFor("Returning to the manuscript must preserve focus and the original editor") {
+      guard window.web === page, (window.web?.bounds.width ?? 0) > 800 else { return false }
+      return try window.js("document.activeElement === window.beforeProofreading") as? Bool == true
+    }
+    _ = try window.js("window.redraft.focus('end')")
   }
 
   @MainActor private static func checkTitleNavigation(

@@ -23,6 +23,7 @@ targets:
       - package: PersonalAgentKit
     settings:
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       SWIFT_VERSION: "6.0"
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: dev.sured.Redraft

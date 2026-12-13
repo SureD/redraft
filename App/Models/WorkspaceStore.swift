@@ -25,6 +25,8 @@ final class WorkspaceStore: ObservableObject {
 
   private let library: MarkdownFolderLibrary?
   private var saved: [UUID: MarkdownFolderLibrary.Commit] = [:]
+  private(set) var folders: [String] = []
+  private var draftFolders: [UUID: String] = [:]
   private var dirty: Set<UUID> = []
   private var saveTask: Task<Void, Never>?
   private var saveFailures: [UUID: String] = [:]
@@ -68,6 +70,20 @@ final class WorkspaceStore: ObservableObject {
   func isInIdeaFolder(_ id: UUID) -> Bool {
     guard let library, let file = articleLocation(for: id) else { return false }
     return library.isInIdeaFolder(file)
+  }
+
+  func folderName(for id: UUID) -> String? {
+    if let pending = draftFolders[id] { return pending }
+    guard let library, let file = articleLocation(for: id) else { return nil }
+    let parts = file.pathComponents.dropFirst(library.location.pathComponents.count)
+    return parts.count > 1 ? parts.first : nil
+  }
+
+  func createFolder(named name: String) throws {
+    guard let library else { return }
+    try library.createFolder(named: name)
+    folders.append(name)
+    changes.send()
   }
 
   static func legacyLocation() throws -> URL { try LegacyLibraryReader.location() }
@@ -141,7 +157,13 @@ final class WorkspaceStore: ObservableObject {
     let previousNotice = folderNotice
     folderNotice = contents.notice
     saved = next
-    if merged.elementsEqual(sessions, by: { $0 === $1 }), previousNotice == folderNotice { return }
+    let foldersChanged = folders != contents.folders
+    folders = contents.folders
+    if merged.elementsEqual(sessions, by: { $0 === $1 }), previousNotice == folderNotice,
+      !foldersChanged
+    {
+      return
+    }
     sessions = merged
     orderedExamples = examples.sorted { lhs, rhs in
       lhs.position == rhs.position ? lhs.value.id < rhs.value.id : lhs.position < rhs.position
@@ -156,9 +178,10 @@ final class WorkspaceStore: ObservableObject {
     return saved[id] == nil ? .empty : .saved
   }
 
-  func insert(_ document: Article) throws {
+  func insert(_ document: Article, in folder: String? = nil) throws {
     guard session(for: document.id) == nil else { throw WorkspaceStoreError.duplicateArticle }
     let session = try ArticleSession(document: document)
+    draftFolders[document.id] = folder
     attach(session)
     sessions.insert(session, at: 0)
     sessionChanged(session)
@@ -300,6 +323,7 @@ final class WorkspaceStore: ObservableObject {
     // A failed delete must leave both the last disk version and unsaved session available.
     if let commit = saved[id] { try library?.delete(commit) }
     saved.removeValue(forKey: id)
+    draftFolders.removeValue(forKey: id)
     preparedIdeaIDs.remove(id)
     resolvedIdeaTitles.remove(id)
     dirty.remove(id)
@@ -390,7 +414,9 @@ final class WorkspaceStore: ObservableObject {
       do {
         if previous?.article != article || resolvesIdeaTitle {
           saved[id] = try library.save(
-            article, replacing: previous, resolvesIdeaTitle: resolvesIdeaTitle)
+            article, replacing: previous, resolvesIdeaTitle: resolvesIdeaTitle,
+            folderName: draftFolders[id])
+          draftFolders.removeValue(forKey: id)
         }
         dirty.remove(id)
         saveFailures.removeValue(forKey: id)

@@ -10,6 +10,7 @@ final class WorkspaceViewModel: ObservableObject {
     let id = UUID()
   }
 
+  @Published var linkedIdeaDraftIDs: Set<UUID> = []
   @Published var state: WorkspaceState {
     didSet {
       if oldValue.selectedArticleID != state.selectedArticleID || oldValue.section != state.section
@@ -122,7 +123,7 @@ final class WorkspaceViewModel: ObservableObject {
     return store.saveStatus(for: id)
   }
   var canFinishWriting: Bool {
-    guard let status = currentSaveStatus else { return false }
+    guard state.presentation != .gallery, let status = currentSaveStatus else { return false }
     return status != .empty && !isFinishingWriting
   }
   var notionStatus: NotionPublicationStatus? {
@@ -185,7 +186,7 @@ final class WorkspaceViewModel: ObservableObject {
       file.resolvingSymlinksInPath().path == file.path
     else {
       if state.sheet == .libraryStorage { dismissSheet() }
-      showNotice("找不到原文件「\(file.lastPathComponent)」。请在「更多」中选择「重新读取稿件文件夹」。")
+      showNotice("找不到原文件「\(file.lastPathComponent)」。请在「文件」菜单中选择「重新读取稿件文件夹」。")
       return
     }
     selectInFinder(file)
@@ -231,7 +232,7 @@ final class WorkspaceViewModel: ObservableObject {
       do {
         try await checkpointAndSave()
         guard let article = currentArticle, article.id == id, state.section == .articles else {
-          showNotice("当前稿件已切换，请在要归档的稿件里重新点「写完」。")
+          showNotice("当前稿件已切换，请打开要归档的稿件，重新选择「文件 → 写完并保存到 Notion」。")
           return
         }
         try publishingQueue.enqueue(article.document, title: article.displayTitle)
@@ -394,11 +395,27 @@ final class WorkspaceViewModel: ObservableObject {
     currentArticle?.changes.first { $0.id == state.selectedChangeID }
   }
 
+  var libraryArticles: [ArticleViewState] {
+    store.librarySessions.map(ArticleViewState.init(session:))
+  }
+  var folders: [String] {
+    var folders = Set(store.folders)
+    if libraryLocation != nil || !linkedIdeaDraftIDs.isEmpty {
+      folders.insert(WorkspaceStore.ideaFolderName)
+    }
+    return folders.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+  }
+
+  func folder(for id: UUID) -> String? {
+    linkedIdeaDraftIDs.contains(id) ? WorkspaceStore.ideaFolderName : store.folderName(for: id)
+  }
+
   var filteredArticles: [ArticleViewState] {
     let query = state.articleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    return store.librarySessions.map(ArticleViewState.init(session:)).filter {
-      query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query)
-        || $0.blocks.contains { $0.plainText.localizedCaseInsensitiveContains(query) }
+    return libraryArticles.filter { article in
+      if query.isEmpty { return state.folder == nil || folder(for: article.id) == state.folder }
+      return article.displayTitle.localizedCaseInsensitiveContains(query)
+        || article.blocks.contains { $0.plainText.localizedCaseInsensitiveContains(query) }
     }
   }
 
@@ -426,8 +443,76 @@ final class WorkspaceViewModel: ObservableObject {
   var markedCount: Int { currentArticle?.marks.count ?? 0 }
   var unresolvedCount: Int { currentArticle?.changes.filter { $0.decision == nil }.count ?? 0 }
 
+  func toggleAssistant() {
+    guard state.section == .articles, state.presentation != .gallery, currentArticle != nil else {
+      return
+    }
+    let active = state.inspectorVisible && state.inspectorTab == .assistant
+    state.inspectorTab = .assistant
+    state.inspectorVisible = !active
+  }
+
+  func showGallery() { openGallery(searching: false) }
+  func searchArticles() { openGallery(searching: true) }
+
+  private func openGallery(searching: Bool) {
+    navigateFromEditor {
+      self.state.inspectorVisible = false
+      self.state.section = .articles
+      self.state.presentation = .gallery
+      self.state.searchPresented = searching
+    }
+  }
+
+  func showList() {
+    navigateFromEditor {
+      self.state.inspectorVisible = false
+      self.state.articleQuery = ""
+      self.state.presentation = .list
+      let articles = self.filteredArticles
+      if let first = articles.first {
+        if !articles.contains(where: { $0.id == self.state.selectedArticleID }) {
+          self.selectArticle(first.id)
+        }
+      } else if let folder = self.state.folder, self.state.articleQuery.isEmpty,
+        self.state.selectedArticleID.flatMap(self.folder(for:)) != folder
+      {
+        self.newArticle()
+      }
+    }
+  }
+
+  func browseFolder(_ name: String?) {
+    navigateFromEditor {
+      self.state.articleQuery = ""
+      self.state.folder = name
+      self.state.section = .articles
+      self.state.inspectorVisible = false
+      if self.state.presentation == .list, let first = self.filteredArticles.first {
+        if first.id != self.state.selectedArticleID { self.selectArticle(first.id) }
+      } else {
+        self.state.presentation = .gallery
+      }
+    }
+  }
+
+  func createFolder(named name: String) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      try store.createFolder(named: name)
+      browseFolder(name)
+    } catch { report(error) }
+  }
+
   func openArticle(_ id: UUID) {
-    guard state.section != .articles || state.selectedArticleID != id else { return }
+    if state.section == .articles, state.selectedArticleID == id {
+      if state.presentation == .gallery {
+        state.articleQuery = ""
+        if state.folder != nil, state.folder != folder(for: id) { state.folder = nil }
+        state.presentation = .editor
+      }
+      return
+    }
     navigateFromEditor { self.selectArticle(id) }
   }
 
@@ -455,6 +540,7 @@ final class WorkspaceViewModel: ObservableObject {
       throw IdeaDraftError.missing
     }
     state.articleQuery = ""
+    state.folder = WorkspaceStore.ideaFolderName
     selectArticle(id)
     ideaDraftFocusRequest = IdeaDraftFocusRequest(articleID: id)
     requestIdeaTitle(id: id, sourceText: text)
@@ -505,7 +591,7 @@ final class WorkspaceViewModel: ObservableObject {
 
   private func navigateFromEditor(_ action: @escaping @MainActor () -> Void) {
     guard !isNavigating, state.sheet == nil else { return }
-    guard !isEditorLocked, editorCheckpoint != nil else {
+    guard state.presentation != .gallery, !isEditorLocked, editorCheckpoint != nil else {
       action()
       return
     }
@@ -529,6 +615,11 @@ final class WorkspaceViewModel: ObservableObject {
   func selectArticle(_ id: UUID) {
     guard articles.contains(where: { $0.id == id }) else { return }
     if state.selectedArticleID != id { removedMarks.removeAll() }
+    if state.presentation == .gallery {
+      state.articleQuery = ""
+      state.presentation = .editor
+    }
+    if state.folder != nil, state.folder != folder(for: id) { state.folder = nil }
     state.selectedArticleID = id
     state.section = .articles
     clearSelection()
@@ -537,7 +628,7 @@ final class WorkspaceViewModel: ObservableObject {
   func newArticle() {
     let article = Article(title: "", blocks: [DocumentBlock()])
     do {
-      try store.insert(article)
+      try store.insert(article, in: state.folder)
       state.articleQuery = ""
       selectArticle(article.id)
       selectBlock(article.blocks.first?.id)
@@ -860,9 +951,12 @@ final class WorkspaceViewModel: ObservableObject {
 
   /// Shared documents can change in another window while this window keeps its own selection.
   private func reconcileState() {
+    if let folder = state.folder, !folders.contains(folder) { state.folder = nil }
     guard let article = currentArticle else {
       removedMarks.removeAll()
-      state.selectedArticleID = articles.first?.id
+      let fallback = filteredArticles.first?.id
+      state.selectedArticleID = fallback ?? articles.first?.id
+      if fallback == nil, state.folder != nil { state.presentation = .gallery }
       clearSelection()
       return
     }
