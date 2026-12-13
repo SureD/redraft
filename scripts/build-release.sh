@@ -47,6 +47,10 @@ trap 'exit 143' TERM
 
 staged_app="$staging_dir/Redraft.app"
 /usr/bin/ditto "$derived_data/Build/Products/Release/Redraft.app" "$staged_app"
+# 增量构建和 ditto 可能保留旧的包目录时间，导致 macOS 继续显示上次的图标。
+if [[ "$staged_app/Contents/Resources/AppIcon.icns" -nt "$staged_app" ]]; then
+  touch "$staged_app"
+fi
 for resource in dist/index.html dist/editor.js dist/editor.css dist/THIRD-PARTY-NOTICES.txt DSHBridge.mjs; do
   if [[ ! -s "$staged_app/Contents/Resources/$resource" ]]; then
     printf 'Release 缺少资源：%s\n' "$resource" >&2

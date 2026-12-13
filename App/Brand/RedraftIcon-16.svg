@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Redraft · 下一行</title>
+  <defs>
+    <filter id="shade" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+
+  <path fill="#818e97" d="M392 100H632 C729 100 777 100 823 125 C856 142 882 168 899 201 C924 247 924 295 924 392 V632 C924 729 924 777 899 823 C882 856 856 882 823 899 C777 924 729 924 632 924 H392 C295 924 247 924 201 899 C168 882 142 856 125 823 C100 777 100 729 100 632 V392 C100 295 100 247 125 201 C142 168 168 142 201 125 C247 100 295 100 392 100Z" transform="translate(0 13)" opacity=".15" filter="url(#shade)"/>
+  <path fill="#fafbfb" d="M392 100H632 C729 100 777 100 823 125 C856 142 882 168 899 201 C924 247 924 295 924 392 V632 C924 729 924 777 899 823 C882 856 856 882 823 899 C777 924 729 924 632 924 H392 C295 924 247 924 201 899 C168 882 142 856 125 823 C100 777 100 729 100 632 V392 C100 295 100 247 125 201 C142 168 168 142 201 125 C247 100 295 100 392 100Z" stroke="#818e97" stroke-opacity=".2" stroke-width="12"/>
+
+  <g fill="none" stroke="#818e97" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M518 224 H366 Q224 224 224 366 V650 Q224 800 374 800 H650 Q800 800 800 650V454 M608 444V496 Q608 544 560 544H369 M453 456L365 544L453 632" stroke-width="66"/>
+    <g transform="translate(735 287) scale(1.2039)">
+      <path d="M-9 -93 Q0 -113 9 -93 C28 -32 32 -28 93 -9 Q113 0 93 9 C32 28 28 32 9 93 Q0 113 -9 93 C-28 32 -32 28 -93 9 Q-113 0 -93 -9 C-32 -28 -28 -32 -9 -93Z" stroke="none" fill="#818e97"/>
+    </g>
+  </g>
+</svg>

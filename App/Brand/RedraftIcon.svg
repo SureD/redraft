@@ -1,27 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>Redraft app icon</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Redraft · 下一行</title>
   <defs>
-    <linearGradient id="tile" x2="0" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#a74e3d"/>
-      <stop offset="1" stop-color="#692b24"/>
-    </linearGradient>
-    <linearGradient id="paper" x2="0" y2="1" gradientUnits="objectBoundingBox">
-      <stop stop-color="#fff8e9"/>
-      <stop offset="1" stop-color="#f0ddbf"/>
-    </linearGradient>
+    <filter id="shade" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
   </defs>
-  <rect x="102" y="112" width="820" height="820" rx="184" fill="#45201b" fill-opacity=".2"/>
-  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#tile)"/>
-  <rect x="102" y="102" width="820" height="820" rx="182" fill="none" stroke="#ffb18e" stroke-opacity=".36" stroke-width="4"/>
 
-  <g fill="#3c1712">
-    <path opacity=".17" transform="translate(0 17)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
-    <path opacity=".17" transform="translate(0 9)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
+  <path fill="#818e97" d="M392 100H632 C729 100 777 100 823 125 C856 142 882 168 899 201 C924 247 924 295 924 392 V632 C924 729 924 777 899 823 C882 856 856 882 823 899 C777 924 729 924 632 924 H392 C295 924 247 924 201 899 C168 882 142 856 125 823 C100 777 100 729 100 632 V392 C100 295 100 247 125 201 C142 168 168 142 201 125 C247 100 295 100 392 100Z" transform="translate(0 13)" opacity=".15" filter="url(#shade)"/>
+  <path fill="#fafbfb" d="M392 100H632 C729 100 777 100 823 125 C856 142 882 168 899 201 C924 247 924 295 924 392 V632 C924 729 924 777 899 823 C882 856 856 882 823 899 C777 924 729 924 632 924 H392 C295 924 247 924 201 899 C168 882 142 856 125 823 C100 777 100 729 100 632 V392 C100 295 100 247 125 201 C142 168 168 142 201 125 C247 100 295 100 392 100Z" stroke="#818e97" stroke-opacity=".2" stroke-width="3"/>
+
+  <g fill="none" stroke="#818e97" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M532 282H382Q249 282 249 415V609Q249 742 382 742 H642Q775 742 775 609V467" stroke-width="29.4"/>
+    <path d="M631 448V508 Q631 560 579 560H387 M462 485 L387 560 L462 635" stroke-width="31.36"/>
+    <g transform="translate(705 304) scale(0.8835)">
+      <path d="M-5 -95 Q0 -111 5 -95 C18 -32 32 -18 95 -5 Q111 0 95 5 C32 18 18 32 5 95 Q0 111 -5 95 C-18 32 -32 18 -95 5 Q-111 0 -95 -5 C-32 -18 -18 -32 -5 -95Z" stroke-width="29.16"/>
+    </g>
   </g>
-  <path fill="url(#paper)" d="M334 237h249l143 143v365q0 34-34 34H334q-34 0-34-34V271q0-34 34-34Z"/>
-  <path fill="#d9b68c" d="M583 237v117q0 26 26 26h117Z"/>
-
-  <path d="M397 432h230m-230 101h208m-208 102h120" fill="none" stroke="#6a5141" stroke-width="24" stroke-linecap="round"/>
-  <path d="M383 557c70-7 142-32 246-42" fill="none" stroke="#a7372b" stroke-width="42" stroke-linecap="round"/>
-  <path d="m546 661 38-43 35 43" fill="none" stroke="#a7372b" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -31,15 +31,18 @@ core-build:
 	swift build --package-path Packages/PersonalAgentKit $(SWIFT_FLAGS)
 	swift build --package-path Packages/RedraftCore $(SWIFT_FLAGS)
 
+DEBUG_APP := .build/Build/Products/Debug/Redraft.app
+
 build: project
 	xcodebuild -project Redraft.xcodeproj -scheme Redraft -configuration Debug \
 		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath .build build
+	@if [ "$(DEBUG_APP)/Contents/Resources/AppIcon.icns" -nt "$(DEBUG_APP)" ]; then touch "$(DEBUG_APP)"; fi
 
 project: web-editor
 	xcodegen generate
 
 run: build
-	open .build/Build/Products/Debug/Redraft.app
+	open "$(DEBUG_APP)"
 
 release:
 	./scripts/build-release.sh
