@@ -150,12 +150,10 @@ struct NativeUISnapshots {
     try capture("gallery", width: 1000, height: 660)
     model.showList()
     try capture("list", width: 1000, height: 660, editorWidth: 521)
-    withTransaction(transaction) {
-      model.state.inspectorTab = .assistant
-      model.state.inspectorVisible = true
-    }
+    withTransaction(transaction) { model.toggleAssistant() }
     try capture("assistant", width: 1000, height: 660, editorWidth: 680)
-    withTransaction(transaction) { model.state.inspectorVisible = false }
+    try capture("assistant-compact-dark", width: 780, height: 560, dark: true, editorWidth: 460)
+    withTransaction(transaction) { model.toggleAssistant() }
     model.showGallery()
     try window.waitFor("Missing search gallery") { model.state.presentation == .gallery }
     model.state.articleQuery = "没有匹配的文档示例"

@@ -8,13 +8,13 @@ Redraft 是一款原生 macOS Markdown 写作编辑器。打开就能写，作�
 
 从侧栏选文件夹，按 `⌘1` 进入列表，按 `⌘2` 打开画廊。按 `⇧⌘F` 搜索整个稿件库的标题和正文，按 `⌃⌘S` 收起或显示文件夹。选择「文件 → 新建文件夹…」可在写作目录中创建子目录，选中后新稿就保存在那里。
 
-正文由随 App 发布的开源 [BlockNote](https://github.com/TypeCellOS/BlockNote) 编辑。写作时点工具栏的「Draft 助手」打开对话。「文件」菜单提供「导出 Markdown 和附件…」和「写完并保存到 Notion」。「工作区」菜单可复制段落摘录，查看字数、批注范围和段落轨迹，或阅读本轮批注。右键文件名可以共享 Markdown 文件。
+正文由随 App 发布的开源 [BlockNote](https://github.com/TypeCellOS/BlockNote) 编辑。写作时点右上角的星形图标打开 Draft 助手，再点一次即可收起。「文件」菜单提供「导出 Markdown 和附件…」和「写完并保存到 Notion」。「工作区」菜单可复制段落摘录，查看字数、批注范围和段落轨迹，或阅读本轮批注。右键文件名可以共享 Markdown 文件。
 
 - Core 的 `Article`、`DocumentBlock`、语义富文本、版本和审阅类型是统一数据契约；`ArticleSession` 持有一篇文章的当前文档、版本快照、本轮批注和历轮成稿，文档修改只能经会话提交。标题、图片、表格、格式和标记均属于同一份文档状态。
 - `WorkspaceStore` 持有文章会话集合和改写范例；`WorkspaceViewModel` 观察 Store，计算只读 `ArticleViewState`、筛选结果与统计。`WorkspaceState` 只保存当前窗口的选择、搜索、侧栏与弹窗草稿，不再复制正文。
 - `BlockNoteDocument` 在编辑页结构与带 ID 的 Core 文档之间转换。正文、附件和批注决策由文章会话负责；只有明确选择的新稿或外部正文更新才会重建编辑页。
 - 生产启动不填充示例稿。演示文章、插画和改稿规则在 `App/Preview` 中供注入与测试。
-- 写作窗口跟随系统深浅色，窄窗仍可在左侧找稿。工具栏的「Draft 助手」打开当前文章的对话。
+- 写作窗口跟随系统深浅色，窄窗仍可在左侧找稿。也可以从「工作区 → Draft 助手」打开当前文章的对话。
 
 [开发流程](devflow.md)
 

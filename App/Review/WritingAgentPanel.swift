@@ -14,16 +14,23 @@ struct WritingAgentPanel: View {
             if let error = model.agent.historyError {
               failure(error, retry: model.retryAgentHistory)
             }
-            if model.agent.exchanges.isEmpty {
-              Text("关于这篇稿件的对话会保存在这里。")
-                .font(.callout).foregroundStyle(PaperTheme.secondaryText)
-            }
             ForEach(model.agent.exchanges) { exchange in
               exchangeView(exchange).id(exchange.id)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(16)
+        }
+        .overlay {
+          if model.agent.exchanges.isEmpty && model.agent.historyError == nil {
+            VStack(spacing: 12) {
+              DraftAssistantMark().frame(width: 42, height: 42)
+              Text("我可以帮你读稿、改句子，\n也可以一起想个标题。")
+                .font(.callout).foregroundStyle(PaperTheme.secondaryText)
+                .multilineTextAlignment(.center).lineSpacing(3)
+            }
+            .allowsHitTesting(false)
+          }
         }
         .onAppear {
           if let last = model.agent.exchanges.last {
@@ -62,8 +69,11 @@ struct WritingAgentPanel: View {
           .overlay(alignment: .leading) { Rectangle().fill(PaperTheme.separator).frame(width: 2) }
       }
       passage(exchange.request)
-      Text(verbatim: model.agent.profile?.name ?? "Draft 助手")
-        .font(.caption.weight(.semibold)).foregroundStyle(PaperTheme.accent)
+      HStack(spacing: 5) {
+        DraftAssistantMark().frame(width: 14, height: 14)
+        Text(verbatim: model.agent.profile?.name ?? "Draft 助手")
+          .font(.caption.weight(.semibold)).foregroundStyle(PaperTheme.ink)
+      }
       if let reply = exchange.reply, !reply.isEmpty { passage(reply) }
       ForEach(Array(exchange.artifacts.enumerated()), id: \.offset) { _, item in artifact(item) }
       exchangeStatus(exchange)

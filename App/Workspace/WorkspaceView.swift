@@ -162,7 +162,12 @@ struct WorkspaceView: View {
       ToolbarItem(placement: .navigation) { documentTitle(article).id(detailWidth) }
         .sharedBackgroundVisibility(.hidden)
       ToolbarSpacer(.flexible)
-      ToolbarItem(placement: .primaryAction) { assistantButton }
+      ToolbarItem(placement: .primaryAction) {
+        AssistantButton(
+          active: inspectorVisible && model.state.inspectorTab == .assistant,
+          action: model.toggleAssistant)
+      }
+      .sharedBackgroundVisibility(.hidden)
     }
   }
 
@@ -172,7 +177,7 @@ struct WorkspaceView: View {
     // In unified windows the navigation area starts just after the sidebar or window controls.
     let origin: CGFloat = model.state.sidebarVisible && !inspectorVisible ? 4 : 136
     let leading = max(12, list + inset - origin)
-    let available = max(72, detailWidth - origin - leading - 152)
+    let available = max(72, detailWidth - origin - leading - AssistantButton.targetSize - 48)
     return HStack(spacing: 8) {
       if let file = model.articleLocation {
         Button(action: model.revealArticle) {
@@ -208,15 +213,29 @@ struct WorkspaceView: View {
     .frame(maxWidth: min(420, available), alignment: .leading)
     .padding(.leading, leading)
   }
+}
 
-  private var assistantButton: some View {
-    let active = inspectorVisible && model.state.inspectorTab == .assistant
-    return Button(action: model.toggleAssistant) {
-      Label("Draft 助手", systemImage: active ? "bubble.left.fill" : "bubble.left")
-        .labelStyle(.titleAndIcon)
-        .font(.system(size: 13, weight: .medium))
+private struct AssistantButton: View {
+  static let targetSize: CGFloat = 32
+  let active: Bool
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      DraftAssistantMark()
+        .frame(width: 18, height: 18)
+        .frame(width: Self.targetSize, height: Self.targetSize)
+        .background(
+          active ? PaperTheme.selection : hovering ? PaperTheme.fill : .clear,
+          in: RoundedRectangle(cornerRadius: 8)
+        )
+        .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
     .help(active ? "收起 Draft 助手" : "打开 Draft 助手")
+    .accessibilityLabel("Draft 助手")
     .accessibilityAddTraits(active ? .isSelected : [])
   }
 }
