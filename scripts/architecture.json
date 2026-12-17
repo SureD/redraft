@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-12-17",
-  "reviewedSourceHash": "ab40c327c6d4cb5fad490d6a7294b7a898d4b4062a4d5eeee619d7c74ec5c884",
+  "reviewedSourceHash": "f7308d1e649ff04624b3b4033d8d78fca5bcf63501d427afde5a7d537843742a",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -132,7 +132,8 @@
         "Tests/NativeUISnapshots.swift",
         "App/Review/WritingAgentPanel.swift",
         "App/Review/AgentProfileEditor.swift",
-        "App/Review/ManuscriptRevisionSheet.swift"
+        "App/Review/ManuscriptRevisionSheet.swift",
+        "App/Review/AssistantModelSettings.swift"
       ],
       "symbols": [
         "WritingView",
@@ -144,7 +145,8 @@
         "DraftAssistantMark",
         "WritingAgentPanel",
         "AgentProfileEditor",
-        "ManuscriptRevisionSheet"
+        "ManuscriptRevisionSheet",
+        "AssistantModelSettings"
       ],
       "done": [
         "同一编辑器处理文本、列表、图片及表格，支持选区排版、粘贴和整篇撤销",
@@ -159,7 +161,8 @@
         "标题、正文及图表共用栏线，深浅色和两种滚动条下保持相同边距",
         "主动进入审阅时高亮对应块，已有整轮批注可单独成稿",
         "稿纸保持清爽，修订完成后从「工作区」打开预览，另存副本后可继续写原稿。",
-        "工具栏的灵感星可打开或收起 Draft 助手。对话和设置沿用稿纸底色，灵感星与消息输入共用暖黄色。支持引用选段、追问和确认长期约定。"
+        "工具栏的灵感星可打开或收起 Draft 助手。对话和设置沿用稿纸底色，灵感星与消息输入共用暖黄色。支持引用选段、追问和确认长期约定。",
+        "从助手面板或 ⌘, 打开设置，主动安装运行环境、刷新模型、选择固定模型或跟随默认设置"
       ],
       "next": [
         "实机验证系统拼音候选窗的确认和取消",
@@ -233,6 +236,10 @@
         {
           "file": "App/Review/ManuscriptRevisionSheet.swift",
           "needle": "struct ManuscriptRevisionSheet: View"
+        },
+        {
+          "file": "App/Review/AssistantModelSettings.swift",
+          "needle": "struct AssistantModelSettings: View"
         }
       ],
       "definition": "承接正文输入与段落选择，展示稿件和修改差异。"
@@ -265,7 +272,8 @@
         "App/Agent/PersonalAgentProfileStore.swift",
         "App/Agent/AllusionSearch.swift",
         "Tests/WritingEnvironmentTests.swift",
-        "App/Models/ManuscriptRevisionRecord.swift"
+        "App/Models/ManuscriptRevisionRecord.swift",
+        "Tests/DSHModelSelectionTests.swift"
       ],
       "symbols": [
         "WorkspaceViewModel",
@@ -295,7 +303,8 @@
         "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。",
         "打开灵感草稿前先确认当前正文，按固定稿件 ID 打开或新建，并把光标放在正文末尾",
         "保存灵感时写入子目录并刷新侧栏中带灵感星的「灵感」文件夹，保留正在编辑的稿件和筛选条件",
-        "草稿先显示本机默认标题，随后采用 Draft 助手根据灵感原文拟出的有效标题，保留作者的手动修改"
+        "草稿先显示本机默认标题，随后采用 Draft 助手根据灵感原文拟出的有效标题，保留作者的手动修改",
+        "在本机保存写作模型选择。切换模型后沿用可读的对话历史，重新检查修订缓存，灵感拟题共用这项选择"
       ],
       "next": [
         "按主题整理稿件并关联同一系列的文章"
@@ -380,6 +389,10 @@
         {
           "file": "App/ViewModels/WorkspaceViewModel.swift",
           "needle": "private func requestIdeaTitle("
+        },
+        {
+          "file": "App/Models/WritingAgentSession.swift",
+          "needle": "func selectModel("
         }
       ],
       "definition": "协调窗口与文章会话，向个人助手提供本轮写作材料和工具，将作者采用的成果交回稿库或个人档案。"
@@ -660,13 +673,17 @@
       "subtitle": "DSH SDK · MCP",
       "layer": "adapters",
       "status": "implemented",
-      "summary": "Swift 适配器启动 DSH SDK 服务，使用会话 ID 恢复对话，将模型选择的工具调用交回本地处理器。适配器报告完成、超时、取消或会话遗失。",
+      "summary": "按需安装和检查 DSH，从 SDK 配置与本机 Magpie 网关发现可选模型。Swift 适配器启动 SDK 服务，恢复会话，并将工具调用交回本地处理器。",
       "files": [
         "App/Agent/DSHAgentRuntime.swift",
         "App/Agent/DSHBridge.mjs",
         "Tests/DSHRuntimeTests.swift",
         "App/Agent/ManuscriptRevision.swift",
-        "App/Agent/IdeaTitleSuggestion.swift"
+        "App/Agent/IdeaTitleSuggestion.swift",
+        "App/Agent/DSHInstallation.swift",
+        "App/Agent/DSHModelCatalog.swift",
+        "Tests/DSHInstallationTests.swift",
+        "Tests/DSHModels.test.mjs"
       ],
       "symbols": [
         "DSHAgentRuntime",
@@ -675,13 +692,18 @@
         "session/resume",
         "session/prompt",
         "ManuscriptRevisionEnvironment",
-        "IdeaTitleSuggestion"
+        "IdeaTitleSuggestion",
+        "DSHInstallation",
+        "DSHModelCatalog",
+        "DSHModelRoute"
       ],
       "done": [
         "运行 DSH 的 SDK profile，按当前配置选择模型和路由",
         "向 DSH 公开该轮注册的工具，接收处理器实际执行的结果",
         "支持创建与恢复原生会话、明确结束状态、超时和取消",
-        "独立读稿工具按页交付当前全文，提交内容摘要和小范围修订，核对逐字锚点及格式"
+        "独立读稿工具按页交付当前全文，提交内容摘要和小范围修订，核对逐字锚点及格式",
+        "仅在用户发起时用 npm 安装固定版本，安装后验证可执行文件，可停止和重试",
+        "读取生效的默认模型和备选线路，本机 Magpie 可补充其他模型，注册只在当前请求生效"
       ],
       "next": [],
       "evidence": [
@@ -704,6 +726,18 @@
         {
           "file": "App/Agent/ManuscriptRevision.swift",
           "needle": "struct ManuscriptRevisionEnvironment: Sendable"
+        },
+        {
+          "file": "App/Agent/DSHInstallation.swift",
+          "needle": "func install() async throws"
+        },
+        {
+          "file": "App/Agent/DSHModelCatalog.swift",
+          "needle": "func modelCatalog("
+        },
+        {
+          "file": "App/Agent/DSHBridge.mjs",
+          "needle": "async function listModels("
         }
       ],
       "definition": "将通用会话和工具协议映射到 DSH 的 SDK 消息、模型路由及 MCP 工具服务。"

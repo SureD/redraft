@@ -906,6 +906,8 @@ final class WorkspaceViewModel: ObservableObject {
       return
     case .statistics:
       guard currentArticle != nil else { return }
+    case .agentSettings:
+      guard agent.profile != nil, state.sheet == nil else { return }
     case .libraryStorage, .notionSettings:
       guard libraryLocation != nil else { return }
     case .shortcuts, .about:

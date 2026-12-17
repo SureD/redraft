@@ -97,8 +97,10 @@ agent-resources: App/Agent/DSHBridge.mjs
 test-dsh: core-build agent-resources
 	mkdir -p .build/ui-tests
 	swiftc $(UI_TEST_FLAGS) $(UI_SOURCES) $(CORE_OBJECTS) $(AGENT_OBJECTS) \
+		Tests/DSHInstallationTests.swift Tests/DSHModelSelectionTests.swift \
 		Tests/DSHRuntimeTests.swift -o .build/ui-tests/DSHRuntimeTests
 	.build/ui-tests/DSHRuntimeTests
+	node --test Tests/DSHModels.test.mjs
 
 test-agent: core-build
 	mkdir -p .build/ui-tests

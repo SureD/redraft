@@ -40,7 +40,13 @@ Draft 助手会在后台根据灵感原文拟一个简短标题。模型不可�
 
 ### 安装助手运行环境
 
-首个后端是 DeepSeek Harness。使用 Node.js 24.9 或更高版本，运行 `make dsh-install` 安装已验证的版本。App 使用 DSH 的 SDK profile 和 MCP 工具发现。推理由该 profile 配置的模型提供商完成。安装后的 SDK 须有可用的模型线路与凭证。用 `REDRAFT_DSH_PATH` 可指定 CLI，`REDRAFT_DSH_PROVIDER` 和 `REDRAFT_DSH_MODEL` 可指定已配置线路中的模型。应用优先使用显式 `DSH_HOME`，其次是存在 `cordis.patch.yml` 的 Redraft 专属目录 `~/Library/Application Support/Redraft/DSH/home/`，最后沿用 DSH 默认位置。 [官方 SDK profile](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/sdk-app)
+Draft 助手由 DeepSeek Harness（DSH）运行。打开稿件文件夹后，按 `⌘,` 或点「Redraft → 助手设置…」。也可以在 Draft 助手面板右上角打开同一设置。
+
+1. **安装运行环境。** 如果尚未安装，点「安装 DeepSeek Harness」。需要 Node.js 24.9 或更高版本及 npm。安装时可以停止，完成后会自动检查。已经安装可用版本时无需重复安装。安装仅提供运行环境，模型服务和所需凭证由 DSH 配置提供。
+2. **选择写作模型。** 默认跟随本机配置。打开设置或点击刷新，会读取已配置的模型。如果已在 DSH 的 SDK 配置中将 `magpie` 指向本机网关，还会查询该网关的模型列表。网关无法连接时仍可查看本机配置和已选模型。
+3. **点「保存」。** 灵感拟标题、对话和自动修订从下一次请求起使用这个模型。选择在这台 Mac 的不同稿件文件夹之间共用。可以随时选回「跟随默认设置」。取消会放弃本次偏好修改，已安装的运行环境会保留。
+
+开发时也可运行 `make dsh-install`，与应用内安装使用相同版本。用 `REDRAFT_DSH_PATH` 可指定 CLI。跟随默认设置时，`REDRAFT_DSH_PROVIDER` 和 `REDRAFT_DSH_MODEL` 分别覆盖 SDK 的默认服务商和模型。应用优先使用显式 `DSH_HOME`，其次是存在 `cordis.patch.yml` 的 Redraft 专属目录 `~/Library/Application Support/Redraft/DSH/home/`，最后沿用 DSH 默认位置。 [官方 SDK profile](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/sdk-app)
 
 作为开发者，可以在内核中注册其他上下文与工具，或替换执行后端。设计与扩展示例见[个人 Agent 架构](docs/personal-agent.md)。
 
@@ -102,7 +108,7 @@ open -n --env 'REDRAFT_DOCUMENTS_PATH=/绝对路径/测试稿件' \
 | `make test-ui` | 验证注入数据、共享会话、过期润色建议的隔离、批注阅读与成稿 |
 | `make test-editor` | 在真实 WKWebView 中验证首焦点、编辑、组字、润色应用与撤销、图表和 Markdown 导出 |
 | `npm --prefix WebEditor test` | 对打包资源运行浏览器交互测试，需要先 `make web-editor`，以及本机安装的 Chrome 或环境变量 `REDRAFT_CHROME` 指定的 Chromium |
-| `make test-dsh` | 验证 DSH 运行时、跨回合恢复和工具调用 |
+| `make test-dsh` | 验证安装和重试、模型选择、Magpie 发现、跨回合恢复和工具调用 |
 | `make test-agent` | 验证个人配置、上下文分页与工具产物的权限范围 |
 | `make test-library` | 在临时稿件文件夹验证文件保存、关闭重开及旧稿迁移 |
 | `make test-ideas` | 用临时文件验证想法草稿、保存、编辑和失败恢复 |

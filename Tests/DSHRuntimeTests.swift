@@ -45,6 +45,7 @@ struct DSHRuntimeTests {
   }
 
   static func main() async throws {
+    try await DSHInstallationTests.run()
     let fm = FileManager.default
     let folder = fm.temporaryDirectory.appendingPathComponent("redraft-runtime-test-\(UUID())")
     try fm.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -95,6 +96,12 @@ struct DSHRuntimeTests {
     env["REDRAFT_DSH_PROVIDER"] = "deepseek-official"
     env["REDRAFT_DSH_MODEL"] = "deepseek-flash"
     runtime = DSHAgentRuntime(environment: env, timeout: .seconds(25))
+
+    let catalog = try await runtime.modelCatalog(refreshGateway: false)
+    try expect(
+      catalog.defaultRoute == DSHModelRoute(provider: "deepseek-official", model: "deepseek-flash")
+        && catalog.gateway == .none, "Read the effective default from the installed SDK")
+    try await DSHModelSelectionTests.run(in: folder, environment: env)
 
     let schema = AgentToolDescriptor(
       name: "get_note", description: "Read the note for this turn.",

@@ -3,7 +3,6 @@ import SwiftUI
 
 struct InspectorView: View {
   @ObservedObject var model: WorkspaceViewModel
-  @State private var editingProfile = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -24,8 +23,10 @@ struct InspectorView: View {
         }
         Spacer(minLength: 0)
         if model.state.inspectorTab == .assistant {
-          headerButton("助手设置", systemImage: "slider.horizontal.3") { editingProfile = true }
-            .disabled(model.agent.profile == nil)
+          headerButton("助手设置", systemImage: "slider.horizontal.3") {
+            model.showSheet(.agentSettings)
+          }
+          .disabled(model.agent.profile == nil)
         }
         let closeLabel = model.state.inspectorTab == .assistant ? "收起 Draft 助手" : "关闭审阅"
         headerButton(closeLabel, systemImage: "xmark") { model.state.inspectorVisible = false }
@@ -56,12 +57,6 @@ struct InspectorView: View {
     .foregroundStyle(PaperTheme.ink)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
-    .sheet(isPresented: $editingProfile) {
-      if let profile = model.agent.profile {
-        AgentProfileEditor(
-          model: model, profile: profile, automaticRevisionEnabled: model.agent.backgroundEnabled)
-      }
-    }
   }
 
   private func headerButton(_ label: String, systemImage: String, action: @escaping () -> Void)

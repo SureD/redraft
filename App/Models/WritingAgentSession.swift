@@ -20,7 +20,7 @@ final class WritingAgentSession: ObservableObject {
 
   private var document: Article?
   private var thread: String { document?.id.uuidString ?? "general" }
-  private let runtime: (any AgentRuntime)?
+  private(set) var runtime: (any AgentRuntime)?
   private let extensions: WritingAgentExtensions
   private let delay: Duration
   private let preferences: UserDefaults
@@ -39,7 +39,12 @@ final class WritingAgentSession: ObservableObject {
     library: URL?, profileStore: PersonalAgentProfileStore?,
     extensions: WritingAgentExtensions = .init()
   ) {
-    self.runtime = runtime
+    if var dsh = runtime as? DSHAgentRuntime, let route = DSHModelRoute.load(from: preferences) {
+      dsh.route = route
+      self.runtime = dsh
+    } else {
+      self.runtime = runtime
+    }
     self.extensions = extensions
     self.delay = delay
     self.preferences = preferences
@@ -297,6 +302,14 @@ final class WritingAgentSession: ObservableObject {
 }
 
 extension WritingAgentSession {
+  func selectModel(_ route: DSHModelRoute?) {
+    guard var dsh = runtime as? DSHAgentRuntime, dsh.route != route else { return }
+    DSHModelRoute.save(route, in: preferences)
+    dsh.route = route
+    runtime = dsh
+    scheduleRevision()
+  }
+
   func setBackgroundEnabled(_ enabled: Bool) {
     guard enabled != backgroundEnabled else { return }
     preferences.set(enabled, forKey: Self.preference)
@@ -321,6 +334,7 @@ extension WritingAgentSession {
         let prior = try storage.loadRevision(articleID: source.id, profileID: profile.id)
         let environment = ManuscriptRevisionEnvironment(profile: profile, article: source)
         if let prior, prior.sourceRevisionID == source.revisionID,
+          prior.backend == runtime.identifier,
           prior.instructionsDigest == Self.instructionsDigest(environment.instructions)
         {
           self?.manuscriptRevision = try prior.preview(for: source)

@@ -9,21 +9,23 @@ struct WorkspaceSheetView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       HStack {
-        Text(title).font(.title2.weight(.semibold))
+        Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button {
-          model.dismissSheet()
-        } label: {
-          Image(systemName: "xmark.circle.fill").font(.title3)
+        if sheet != .agentSettings {
+          Button {
+            model.dismissSheet()
+          } label: {
+            Image(systemName: "xmark.circle.fill").font(.title3)
+          }
+          .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("关闭")
+          .keyboardShortcut(.cancelAction)
         }
-        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("关闭")
-        .keyboardShortcut(.cancelAction)
       }
       sheetContent
     }
-    .padding(28).frame(width: sheet == .shortcuts ? 500 : 440)
+    .padding(28).frame(width: sheet == .shortcuts || sheet == .agentSettings ? 500 : 440)
     .foregroundStyle(PaperTheme.ink)
-    .background(PaperTheme.reviewSurface)
+    .background(sheet == .agentSettings ? PaperTheme.paper : PaperTheme.reviewSurface)
   }
 
   private var title: String {
@@ -35,6 +37,7 @@ struct WorkspaceSheetView: View {
     case .about: "关于 Redraft"
     case .libraryStorage: "稿件文件夹"
     case .notionSettings: "保存到 Notion"
+    case .agentSettings: "助手设置"
     }
   }
 
@@ -105,6 +108,12 @@ struct WorkspaceSheetView: View {
       libraryStorage
     case .notionSettings:
       NotionSettingsView(model: model)
+    case .agentSettings:
+      if let profile = model.agent.profile {
+        AgentProfileEditor(
+          model: model, profile: profile, automaticRevisionEnabled: model.agent.backgroundEnabled,
+          selectedModel: (model.agent.runtime as? DSHAgentRuntime)?.route)
+      }
     case .shortcuts:
       VStack(spacing: 12) {
         shortcut("新建文章", "⌘ N")

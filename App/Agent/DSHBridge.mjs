@@ -3,7 +3,8 @@ import { spawn, execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, get as getHTTP } from 'node:http';
+import { get as getHTTPS } from 'node:https';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,9 +39,19 @@ function abort() {
   pending.clear();
 }
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   process.on('SIGTERM', abort);
   process.on('SIGINT', abort);
+  const mode = process.argv[3];
+  if (mode === '--models' || mode === '--refresh-models') {
+    // A failed config dump can include private settings in its error or stderr.
+    listModels(mode === '--refresh-models').then(send, () => { process.exitCode = 1; });
+  } else {
+    readTurn();
+  }
+}
+
+function readTurn() {
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   input.on('close', abort);
   input.on('line', line => {
     try {
@@ -155,26 +166,125 @@ function writingProfile(turn, url, token) {
   ];
 }
 
-async function selectedRoute(requireDSH, cwd) {
-  const provider = process.env.REDRAFT_DSH_PROVIDER;
-  const model = process.env.REDRAFT_DSH_MODEL;
-  if (provider && model) return { provider, model };
+async function sdkConfiguration(requireDSH, cwd) {
   const { stdout } = await promisify(execFile)(dsh, ['--profile', 'sdk', '--dump-config'],
     { cwd, maxBuffer: 4 * 1024 * 1024, timeout: 10000, signal: controller.signal });
   // Use the effective SDK profile rather than picking a model in application code. The DSH tree also
   // contains !!js plugin settings; the YAML document reader never evaluates these expressions.
   const document = requireDSH('yaml').parseDocument(stdout, { logLevel: 'silent' });
-  const selected = document.toJS().find(row => row.id === 'agent-default-model')?.config;
-  if (!selected || typeof selected.provider !== 'string' || typeof selected.model !== 'string') {
-    throw Object.assign(new Error('No configured model route'), { code: 'setup' });
+  if (document.errors.length) throw new Error('Invalid configuration');
+  const rows = document.toJS().filter(row => !row.disabled);
+  const find = id => rows.find(row => row.id === id);
+  const selected = find('agent-default-model')?.config;
+  const providers = find('llm-pi-ai')?.config?.providers ?? {};
+  return { selected, providers, deepseek: find('llm-deepseek') };
+}
+
+function route(provider, model) {
+  const valid = id => typeof id === 'string' && id.trim().length > 0 && id.length <= 512
+    && !/[\p{Cc}\p{Cf}]/u.test(id);
+  return valid(provider) && valid(model) ? { provider, model } : null;
+}
+
+function selectedRoute(selected) {
+  return route(process.env.REDRAFT_DSH_PROVIDER || selected?.provider,
+    process.env.REDRAFT_DSH_MODEL || selected?.model);
+}
+
+function localGateway(profile) {
+  if (!['openai-responses', 'openai-completions'].includes(profile?.api)) return;
+  const url = URL.parse(profile.baseURL);
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password
+    || url.search || url.hash || !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) return;
+  if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
+  url.pathname = url.pathname.replace(/\/+$/, '') + '/models';
+  return url;
+}
+
+// Only an explicit refresh may query the local gateway. No proxy, redirects or credentials.
+async function gatewayModels(url) {
+  const get = url.protocol === 'https:' ? getHTTPS : getHTTP;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]);
+  const response = await new Promise((resolve, reject) => {
+    get(url, { agent: false, signal }, resolve).on('error', reject);
+  });
+  if (response.statusCode !== 200) {
+    response.destroy();
+    throw new Error('Gateway unavailable');
   }
-  return { provider: provider || selected.provider, model: model || selected.model };
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response) {
+    bytes += chunk.length;
+    if (bytes > 1024 * 1024) throw new Error('Model list too large');
+    chunks.push(chunk);
+  }
+  const { data, models } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (Array.isArray(data)) return data;
+  if (models && typeof models === 'object' && !Array.isArray(models)) {
+    return Object.keys(models).map(id => ({ id }));
+  }
+  throw new Error('Invalid model list');
+}
+
+async function listModels(refresh) {
+  const requireDSH = createRequire(await realpath(dsh));
+  const { selected, providers, deepseek } = await sdkConfiguration(requireDSH, process.cwd());
+  const defaultRoute = selectedRoute(selected);
+  const routes = new Map();
+  function add(item) {
+    if (item && routes.size < 500) routes.set(JSON.stringify(item), item);
+  }
+  function addModels(provider, models) {
+    if (Array.isArray(models)) {
+      for (const model of models) add(route(provider, model?.id));
+    }
+  }
+  add(defaultRoute);
+  add(route(selected?.provider, selected?.model));
+  for (const [provider, profile] of Object.entries(providers)) addModels(provider, profile?.models);
+  if (deepseek && (deepseek.config?.models || selected?.provider === 'deepseek-official')) {
+    const models = deepseek.config?.models
+      ?? requireDSH('@deepseek-ai/dsh-llm-deepseek').resolveAdapterOptions({}).models;
+    addModels('deepseek-official', models);
+  }
+  const url = localGateway(providers.magpie);
+  let gateway = url ? 'available' : 'none';
+  if (url && refresh) {
+    try {
+      const entries = await gatewayModels(url);
+      addModels('magpie', entries.filter(item =>
+        typeof item?.id === 'string' && /^[a-zA-Z0-9_@][a-zA-Z0-9_.:+/@-]{0,255}$/.test(item.id)));
+      gateway = 'loaded';
+    } catch {
+      gateway = 'failed';
+    }
+  }
+  return { defaultRoute, routes: [...routes.values()], gateway };
+}
+
+async function modelSelection(requireDSH, cwd) {
+  const override = selectedRoute();
+  if (override && override.provider !== 'magpie') return { route: override };
+  const { selected, providers } = await sdkConfiguration(requireDSH, cwd);
+  const route = selectedRoute(selected);
+  if (!route) throw Object.assign(new Error('No configured model route'), { code: 'setup' });
+  const profile = providers.magpie;
+  if (route.provider !== 'magpie' || !localGateway(profile)
+    || profile.models?.some(item => item.id === route.model)) return { route };
+  // The pinned pi-ai adapter rejects unlisted model IDs. A temporary SDK overlay registers
+  // just this turn's model without changing the author's provider catalog.
+  // Cordis replaces the providers dictionary. Keep the credential reference, never copy headers.
+  const { api, apiKeyEnv, baseURL, compat, defaultContextWindow, defaultMaxTokens } = profile;
+  const magpie = { api, apiKeyEnv, baseURL, compat, defaultContextWindow, defaultMaxTokens,
+    models: [{ id: route.model }] };
+  return { route, overlay: { id: 'llm-pi-ai', config: { providers: { magpie } } } };
 }
 
 async function run(turn) {
   const requireDSH = createRequire(await realpath(dsh));
   const { JsonRpcLineTransport } = requireDSH('@deepseek-ai/dsh-sdk-protocol');
-  const route = await selectedRoute(requireDSH, turn.workspace);
+  const { route, overlay } = await modelSelection(requireDSH, turn.workspace);
   const token = randomBytes(32).toString('hex');
   const temp = await mkdtemp(join(tmpdir(), 'redraft-agent-'));
   const patch = join(temp, 'writing.yml');
@@ -186,7 +296,9 @@ async function run(turn) {
   }
   try {
     tools = await serveTools(turn.tools, token);
-    await writeFile(patch, JSON.stringify(writingProfile(turn, tools.url, token)), { mode: 0o600 });
+    const profile = writingProfile(turn, tools.url, token);
+    if (overlay) profile.push(overlay);
+    await writeFile(patch, JSON.stringify(profile), { mode: 0o600 });
     controller.signal.throwIfAborted();
     child = spawn(dsh, ['--profile', 'sdk', '--patch', patch], { cwd: turn.workspace,
       stdio: ['pipe', 'pipe', 'ignore'] });

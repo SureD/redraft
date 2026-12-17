@@ -25,6 +25,11 @@ struct WorkspaceCommands: Commands {
   }
 
   var body: some Commands {
+    CommandGroup(replacing: .appSettings) {
+      Button("助手设置…") { model.showSheet(.agentSettings) }
+        .keyboardShortcut(",", modifiers: .command)
+        .disabled(busy || model.agent.profile == nil)
+    }
     CommandGroup(replacing: .newItem) {
       Button("新建文章", action: model.createArticle)
         .keyboardShortcut("n", modifiers: .command)

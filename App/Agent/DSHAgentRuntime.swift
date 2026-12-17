@@ -2,49 +2,38 @@ import Darwin
 import Foundation
 
 struct DSHAgentRuntime: AgentRuntime {
-  let identifier = "dsh-sdk"
   var environment = ProcessInfo.processInfo.environment
   var timeout: Duration = .seconds(180)
   var bridgeURL: URL?
 
-  func run(_ turn: AgentTurn, tools: AgentToolbox) async throws -> String {
-    try Task.checkCancellation()
-    let fm = FileManager.default
-    let install = fm.homeDirectoryForCurrentUser.appendingPathComponent(
-      "Library/Application Support/Redraft/DSH")
-    var env = environment
-    let paths =
-      (env["PATH"] ?? "").split(separator: ":").map(String.init) + [
-        "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin",
-        fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path,
-      ]
-    let candidates =
-      [install.appendingPathComponent("node_modules/.bin/dsh").path] + paths.map { $0 + "/dsh" }
-    guard
-      let executable = env["REDRAFT_DSH_PATH"]
-        ?? candidates.first(where: fm.isExecutableFile(atPath:)),
-      executable.hasPrefix("/"), fm.isExecutableFile(atPath: executable)
-    else { throw DSHRuntimeError.missing }
-    let binPaths = [URL(fileURLWithPath: executable).deletingLastPathComponent().path] + paths
-    guard let node = binPaths.map({ $0 + "/node" }).first(where: fm.isExecutableFile(atPath:))
-    else {
-      throw DSHRuntimeError.missing
-    }
-    env["PATH"] = binPaths.joined(separator: ":")
-    env["DSH_TELEMETRY_DISABLED"] = "1"
-    env["DSH_PRIMARY_RUNTIME"] = ""
-    let home = install.appendingPathComponent("home")
-    if env["DSH_HOME"] == nil,
-      fm.fileExists(atPath: home.appendingPathComponent("cordis.patch.yml").path)
-    {
-      env["DSH_HOME"] = home.path
-    }
+  var route: DSHModelRoute?
+
+  var identifier: String {
+    guard let route else { return "dsh-sdk" }
+    return "dsh-sdk/\(route.provider.utf8.count):\(route.provider)/\(route.model)"
+  }
+
+  var installation: DSHInstallation { DSHInstallation(environment: environment) }
+
+  func bridge() throws -> URL {
     let bridge =
       bridgeURL ?? Bundle.main.url(forResource: "DSHBridge", withExtension: "mjs")
       ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent(
         "DSHBridge.mjs")
-    guard let bridge, fm.fileExists(atPath: bridge.path) else {
+    guard let bridge, FileManager.default.fileExists(atPath: bridge.path) else {
       throw DSHRuntimeError.configuration
+    }
+    return bridge
+  }
+
+  func run(_ turn: AgentTurn, tools: AgentToolbox) async throws -> String {
+    try Task.checkCancellation()
+    let fm = FileManager.default
+    let resolved = try installation.resolve()
+    var env = resolved.environment
+    if let route {
+      env["REDRAFT_DSH_PROVIDER"] = route.provider
+      env["REDRAFT_DSH_MODEL"] = route.model
     }
     for directory in [turn.storage, turn.workspace] {
       try fm.createDirectory(
@@ -52,8 +41,8 @@ struct DSHAgentRuntime: AgentRuntime {
     }
 
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: node)
-    process.arguments = [bridge.path, executable]
+    process.executableURL = resolved.node
+    process.arguments = [try bridge().path, resolved.executable.path]
     process.currentDirectoryURL = turn.workspace
     process.environment = env
     let input = Pipe()
@@ -63,11 +52,12 @@ struct DSHAgentRuntime: AgentRuntime {
     process.standardError = FileHandle.nullDevice
     let writer = input.fileHandleForWriting
     _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+    let (exits, completion) = AsyncStream<Void>.makeStream()
+    process.terminationHandler = { _ in completion.finish() }
     try process.run()
     defer {
       try? writer.close()
       if process.isRunning { process.terminate() }
-      process.waitUntilExit()
     }
     let start = TurnRequest(
       sessionID: turn.sessionID, resume: turn.resume, instructions: turn.instructions,
@@ -78,8 +68,14 @@ struct DSHAgentRuntime: AgentRuntime {
         try await withTaskCancellationHandler {
           try Task.checkCancellation()
           try Self.send(start, to: writer)
-          return try await Self.readReply(
+          let text = try await Self.readReply(
             from: output.fileHandleForReading, to: writer, tools: tools)
+          // Keep shutdown inside the turn deadline without blocking a cooperative thread.
+          try writer.close()
+          for await _ in exits {}
+          try Task.checkCancellation()
+          guard process.terminationStatus == 0 else { throw DSHRuntimeError.failed }
+          return text
         } onCancel: {
           if process.isRunning { process.terminate() }
         }
@@ -173,7 +169,8 @@ enum DSHRuntimeError: LocalizedError {
 
   static func updatedMessage(_ storedMessage: String) -> String {
     switch storedMessage {
-    case "找不到写作运行环境。请检查 DSH 和 Node.js（24.9 或以上）的安装。":
+    case "找不到写作运行环境。请检查 DSH 和 Node.js（24.9 或以上）的安装。",
+      "Draft 助手缺少运行组件。请按项目 README 的「安装助手运行环境」完成安装后重试。":
       Self.missing.localizedDescription
     case "写作工具或模型线路尚未就绪，请检查运行时的 SDK 配置。":
       Self.configuration.localizedDescription
@@ -184,8 +181,8 @@ enum DSHRuntimeError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .missing: "Draft 助手缺少运行组件。请按项目 README 的「安装助手运行环境」完成安装后重试。"
-    case .configuration: "助手的写作工具或模型服务尚未就绪，请检查助手配置后重试。"
+    case .missing: "请打开「助手设置」，安装 Draft 助手的运行环境后重试。"
+    case .configuration: "写作工具或模型服务尚未就绪。请在「助手设置」中检查运行环境和所选模型。"
     case .credentials: "模型鉴权失败，请检查所选线路的访问凭证。"
     case .failed: "Draft 助手未完成这次任务，请检查模型服务和网络后重试。"
     case .timeout: "Draft 助手响应超时，请重试。"

@@ -18,7 +18,15 @@
 
 [架构与调研](docs/personal-agent.md)记录身份、作者记忆、会话、上下文、能力和执行后端的所有权。`PersonalAgentKit` 是独立 Swift 包。Redraft 注册写作上下文投影及相应工具，按稿件保存作者可读的问答和已产生的资料。默认打开单篇写作视图，助手对话与审阅共用右侧检查器。
 
-DSH SDK 通过标准输入输出接受会话指令。宿主冻结本轮工具表，桥接进程在本机回环端口提供本轮专用的 MCP 工具服务。模型请求执行工具时，Swift 侧按注册表分派，依照稿件版本和原文检查产物。每次成功回合结束并刷新 DSH 持久化记录，后续回合可以在新进程恢复同一原生会话。私有运行记录与宿主的可读会话分别持久化。 [DSH SDK 服务](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/server)
+DSH SDK 通过标准输入输出接受会话指令。宿主冻结本轮工具表，桥接进程在本机回环端口提供本轮专用的 MCP 工具服务。模型请求执行工具时，Swift 侧按注册表分派，依照稿件版本和原文检查产物。每次成功回合结束并刷新 DSH 持久化记录，后续回合可以在新进程恢复同一原生会话。Swift 通过进程退出回调异步确认桥接完成，等待退出也计入本轮超时。私有运行记录与宿主的可读会话分别持久化。 [DSH SDK 服务](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/server)
+
+### 安装与选模（2026-12-17）
+
+`DSHInstallation` 为设置页与运行时提供同一份 Node.js、DSH 和配置目录解析规则。仅安装按钮触发 npm，目标是应用专用目录，固定版本为 `@deepseek-ai/dsh@0.2.2-rc.5`。安装和配置查询在后台进行，限制执行时间，设置页只显示操作提示。
+
+`DSHBridge.mjs` 的 `--models` 读取 SDK 生效配置。`--refresh-models` 还会在已配置本机 Magpie 时从其 OpenAI 兼容地址请求 `GET /models`，限回环地址，禁重定向，不携带稿件或认证信息。两者仅向设置页返回默认模型、服务商和模型标识的组合以及网关查询状态。新发现的模型可通过本轮 SDK 临时补丁注册，原始配置文件保持不变。
+
+`WritingAgentSession` 读取本机 `draftAssistantModel` 偏好，显式选择覆盖默认模型，恢复默认时删除这项偏好。每轮使用发起时的运行时副本。显式选择参与运行时标识，换模型后通过已有的可读历史恢复对话，自动修订也按运行时标识校验缓存并重新调度。灵感标题继续使用临时会话。
 
 ### 停笔修订（2026-12-05）
 
