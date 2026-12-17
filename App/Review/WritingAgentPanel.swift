@@ -5,12 +5,13 @@ struct WritingAgentPanel: View {
   @State private var request = ""
   @State private var attachment: String?
   @State private var followsReply = true
+  @FocusState private var composing: Bool
 
   var body: some View {
     VStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 16) {
+          LazyVStack(alignment: .leading, spacing: 24) {
             if let error = model.agent.historyError {
               failure(error, retry: model.retryAgentHistory)
             }
@@ -23,11 +24,13 @@ struct WritingAgentPanel: View {
         }
         .overlay {
           if model.agent.exchanges.isEmpty && model.agent.historyError == nil {
-            VStack(spacing: 12) {
-              DraftAssistantMark().frame(width: 42, height: 42)
-              Text("我可以帮你读稿、改句子，\n也可以一起想个标题。")
-                .font(.callout).foregroundStyle(PaperTheme.secondaryText)
-                .multilineTextAlignment(.center).lineSpacing(3)
+            VStack(spacing: 8) {
+              DraftAssistantMark().frame(width: 44, height: 44)
+                .padding(.bottom, 6)
+              Text("想先聊聊什么？")
+                .font(.system(size: 17, weight: .semibold))
+              Text("可以让我读整篇稿，\n也可以选中文字，只聊这一段。")
+                .font(.body).multilineTextAlignment(.center).lineSpacing(4)
             }
             .allowsHitTesting(false)
           }
@@ -52,32 +55,33 @@ struct WritingAgentPanel: View {
             proxy.scrollTo(last.id, anchor: .top)
           }
         }
-
       }
-      WorkspaceLayout.toolbarDivider
       composer
     }
   }
 
   private func exchangeView(_ exchange: WritingExchange) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("你").font(.caption.weight(.semibold)).foregroundStyle(PaperTheme.secondaryText)
-      if let selection = exchange.selection {
-        Text(verbatim: selection).font(.caption).foregroundStyle(PaperTheme.secondaryText)
-          .lineLimit(3).textSelection(.enabled)
-          .padding(.leading, 8)
-          .overlay(alignment: .leading) { Rectangle().fill(PaperTheme.separator).frame(width: 2) }
+    VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: 6) {
+        if let selection = exchange.selection {
+          quotation(selection).textSelection(.enabled)
+        }
+        passage(exchange.request)
       }
-      passage(exchange.request)
-      HStack(spacing: 5) {
-        DraftAssistantMark().frame(width: 14, height: 14)
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .background(PaperTheme.inspiration.opacity(0.16), in: RoundedRectangle(cornerRadius: 14))
+      .frame(maxWidth: .infinity, alignment: .trailing)
+      .padding(.leading, 24).padding(.bottom, 8)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("你")
+      HStack(spacing: 6) {
+        DraftAssistantMark.buttonIcon
         Text(verbatim: model.agent.profile?.name ?? "Draft 助手")
-          .font(.caption.weight(.semibold)).foregroundStyle(PaperTheme.ink)
+          .font(.body.weight(.semibold))
       }
       if let reply = exchange.reply, !reply.isEmpty { passage(reply) }
       ForEach(Array(exchange.artifacts.enumerated()), id: \.offset) { _, item in artifact(item) }
       exchangeStatus(exchange)
-      Divider().padding(.top, 4)
     }
   }
 
@@ -153,9 +157,9 @@ struct WritingAgentPanel: View {
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "scope").font(.caption)
         }
-        .font(.callout.weight(.medium)).foregroundStyle(PaperTheme.accent)
+        .font(.callout.weight(.medium)).foregroundStyle(PaperTheme.ink)
         .padding(.leading, 8)
-        .overlay(alignment: .leading) { Rectangle().fill(PaperTheme.accent).frame(width: 2) }
+        .overlay(alignment: .leading) { Rectangle().fill(PaperTheme.inspiration).frame(width: 2) }
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain).disabled(!canLocate)
@@ -168,44 +172,74 @@ struct WritingAgentPanel: View {
     }
   }
 
+  private func quotation(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(.callout).foregroundStyle(PaperTheme.secondaryText)
+      .lineLimit(3).padding(.leading, 8)
+      .overlay(alignment: .leading) { Rectangle().fill(PaperTheme.inspiration).frame(width: 2) }
+  }
+
+  private var canSend: Bool {
+    !model.agent.isResponding && model.agent.profile != nil && model.agent.historyError == nil
+      && !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func send() {
+    let prompt = request.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard canSend, model.sendToAgent(prompt, selection: attachment) else { return }
+    request = ""
+    attachment = nil
+  }
+
   private var composer: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let shape = RoundedRectangle(cornerRadius: 16)
+    return VStack(alignment: .leading, spacing: 8) {
       if let attachment {
         HStack(spacing: 6) {
-          Image(systemName: "quote.opening")
-          Text(verbatim: attachment).lineLimit(2)
+          quotation(attachment)
           Spacer()
-          Button {
+          Button("移除引文", systemImage: "xmark.circle") {
             self.attachment = nil
-          } label: {
-            Image(systemName: "xmark.circle")
           }
-          .buttonStyle(.plain).accessibilityLabel("移除引文")
+          .labelStyle(.iconOnly).buttonStyle(.plain).help("移除引文")
         }
-        .font(.caption).foregroundStyle(PaperTheme.secondaryText)
       }
-      TextField("请助手读稿、改写或查资料", text: $request, axis: .vertical)
-        .textFieldStyle(.roundedBorder).lineLimit(2...5)
+      TextField("请我读稿、改写或查资料", text: $request, axis: .vertical)
+        .textFieldStyle(.plain).font(.body).lineLimit(2...5)
+        .focused($composing)
         .accessibilityLabel("给 Draft 助手的消息")
+        .padding(.horizontal, 2)
       HStack {
         if let selection = model.agentSelectedText, selection != attachment {
-          Button("引用选中文字") { attachment = selection }
-            .buttonStyle(.link)
+          Button("引用选中文字", systemImage: "quote.opening") {
+            attachment = selection
+            composing = true
+          }
+          .buttonStyle(.plain).font(.callout.weight(.medium))
         }
         Spacer()
-        Button("发送") {
-          let prompt = request.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard model.sendToAgent(prompt, selection: attachment) else { return }
-          request = ""
-          attachment = nil
+        Button(action: send) {
+          Image(systemName: "arrow.up")
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(canSend ? Color.black : PaperTheme.ink.opacity(0.55))
+            .frame(width: 28, height: 28)
+            .background(PaperTheme.inspiration.opacity(canSend ? 1 : 0.2), in: Circle())
         }
-        .disabled(
-          model.agent.isResponding || model.agent.profile == nil
-            || model.agent.historyError != nil
-            || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .buttonStyle(.plain)
+        .accessibilityLabel("发送").help("发送")
+        .disabled(!canSend)
       }
     }
-    .padding(12)
+    .padding(.leading, 12).padding(.trailing, 9).padding(.top, 12).padding(.bottom, 9)
+    .background {
+      shape.fill(PaperTheme.paper).onTapGesture { composing = true }
+    }
+    .overlay {
+      shape.strokeBorder(
+        composing ? PaperTheme.inspiration : PaperTheme.separator, lineWidth: composing ? 1.5 : 1
+      ).allowsHitTesting(false)
+    }
+    .padding([.horizontal, .bottom], 14).padding(.top, 6)
   }
 
   private func failure(_ message: String, retry: (() -> Void)?) -> some View {

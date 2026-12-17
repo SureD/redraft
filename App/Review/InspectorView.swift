@@ -24,21 +24,15 @@ struct InspectorView: View {
         }
         Spacer(minLength: 0)
         if model.state.inspectorTab == .assistant {
-          Button("助手设置", systemImage: "slider.horizontal.3") { editingProfile = true }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .help("助手设置")
+          headerButton("助手设置", systemImage: "slider.horizontal.3") { editingProfile = true }
             .disabled(model.agent.profile == nil)
-        } else {
-          Button("关闭审阅", systemImage: "xmark") { model.state.inspectorVisible = false }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.plain)
-            .help("关闭审阅")
         }
+        let closeLabel = model.state.inspectorTab == .assistant ? "收起 Draft 助手" : "关闭审阅"
+        headerButton(closeLabel, systemImage: "xmark") { model.state.inspectorVisible = false }
       }
       .padding(.horizontal, WorkspaceLayout.toolbarInset)
       .frame(height: WorkspaceLayout.toolbarHeight)
-      WorkspaceLayout.toolbarDivider
+      if model.state.inspectorTab != .assistant { WorkspaceLayout.toolbarDivider }
       if let article = model.currentArticle {
         switch model.state.inspectorTab {
         case .assistant:
@@ -58,6 +52,7 @@ struct InspectorView: View {
       }
     }
     .frame(maxHeight: .infinity, alignment: .top)
+    .background(model.state.inspectorTab == .assistant ? PaperTheme.paper : .clear)
     .foregroundStyle(PaperTheme.ink)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
@@ -67,6 +62,19 @@ struct InspectorView: View {
           model: model, profile: profile, automaticRevisionEnabled: model.agent.backgroundEnabled)
       }
     }
+  }
+
+  private func headerButton(_ label: String, systemImage: String, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      Image(systemName: systemImage)
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel(label)
+    .help(label)
   }
 
   private func tab(

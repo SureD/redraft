@@ -45,6 +45,7 @@ struct AgentProfileEditor: View {
     }
     .textFieldStyle(.roundedBorder)
     .padding(24).frame(width: 400)
+    .background(PaperTheme.paper)
   }
 
   private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content)

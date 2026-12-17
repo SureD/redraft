@@ -11,6 +11,7 @@ enum PaperTheme {
   static let ink = Color(nsColor: textColor)
   static let secondaryText = Color(nsColor: .secondaryLabelColor)
   static let accent = Color.accentColor
+  static let inspiration = Color(nsColor: NSColor(named: "AccentColor") ?? .systemYellow)
   static let insertion = Color(nsColor: .systemGreen)
   static let deletion = Color(nsColor: .systemRed)
   static let textColor = NSColor(name: "redraft.body") { appearance in

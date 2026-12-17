@@ -41,11 +41,17 @@ struct ArticleSidebar: View {
   private func folderRow(_ name: String?, count: Int) -> some View {
     let selected = model.state.folder == name
     return HStack(spacing: 6) {
-      Image(systemName: "folder")
-        .font(.system(size: 15))
-        .foregroundStyle(Color.accentColor)
-        .frame(width: 17)
-        .accessibilityHidden(true)
+      Group {
+        if name == WorkspaceStore.ideaFolderName {
+          DraftAssistantMark()
+        } else {
+          Image(systemName: "folder")
+            .font(.system(size: 15))
+            .foregroundStyle(Color.accentColor)
+        }
+      }
+      .frame(width: 17, height: 17)
+      .accessibilityHidden(true)
       Text(name ?? "所有稿件")
         .font(.system(size: 13, weight: selected ? .semibold : .regular))
         .lineLimit(1)

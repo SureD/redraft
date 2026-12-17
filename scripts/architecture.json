@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-13",
-  "reviewedSourceHash": "42f48fa02327968657fec98060808348c4e0a9cfc9eb183c26e0404bb9af6a22",
+  "reviewedAt": "2026-12-17",
+  "reviewedSourceHash": "ab40c327c6d4cb5fad490d6a7294b7a898d4b4062a4d5eeee619d7c74ec5c884",
   "packageDependency": {
     "from": "App",
     "to": "PersonalAgentKit · RedraftCore",
@@ -34,7 +34,9 @@
         "首次选择写作文件夹，重开时读取该目录，显示目录打开失败和重试",
         "失焦写入已提交稿件，关闭窗口和退出先确认正文；切换前先保存当前文件夹",
         "系统应用图标由 AppIcon 资源目录提供，关于面板沿用同一图标",
-        "统一窗口工具栏、原生侧栏和检查器使用系统材质，新窗口默认 1000 × 660 点",
+        "菜单栏灵感入口与 Draft 助手共用灵感星，使用模板图像跟随系统着色",
+        "菜单栏的「打开 Redraft」收起灵感面板并恢复原窗口，保留当前稿件与灵感输入",
+        "统一窗口工具栏、原生侧栏和审阅检查器使用系统材质，新窗口默认 1000 × 660 点",
         "向生产工作区注入 DSH SDK 运行时，切换文件夹和退出时结束旧会话的执行",
         "主窗口关闭时隐去窗口。保存灵感立即同步稿件库，点击历史灵感会关闭 AppKit 面板并唤回原窗口，打开关联稿件"
       ],
@@ -65,12 +67,24 @@
           "needle": "final class IdeaStatusItem: NSObject"
         },
         {
+          "file": "App/Ideas/IdeaStatusItem.swift",
+          "needle": "ImageRenderer(content: DraftAssistantMark.buttonIcon)"
+        },
+        {
           "file": "App/Ideas/IdeaStore.swift",
           "needle": "func save(to folder: URL?"
         },
         {
           "file": "App/Ideas/IdeaMenuBarView.swift",
           "needle": "private var composer: some View"
+        },
+        {
+          "file": "App/Ideas/IdeaMenuBarView.swift",
+          "needle": "Button(\"打开 Redraft\""
+        },
+        {
+          "file": "App/RedraftApp.swift",
+          "needle": "openMainWindow: { [weak self] in self?.showMainWindow() }"
         },
         {
           "file": "App/RedraftApp.swift",
@@ -145,7 +159,7 @@
         "标题、正文及图表共用栏线，深浅色和两种滚动条下保持相同边距",
         "主动进入审阅时高亮对应块，已有整轮批注可单独成稿",
         "稿纸保持清爽，修订完成后从「工作区」打开预览，另存副本后可继续写原稿。",
-        "工具栏用灵感星打开或收起 Draft 助手。问候和回复共用这枚图标，当前稿件的对话可引用选段、追问和确认长期约定。"
+        "工具栏的灵感星可打开或收起 Draft 助手。对话和设置沿用稿纸底色，灵感星与消息输入共用暖黄色。支持引用选段、追问和确认长期约定。"
       ],
       "next": [
         "实机验证系统拼音候选窗的确认和取消",
@@ -191,6 +205,14 @@
         {
           "file": "App/Review/WritingAgentPanel.swift",
           "needle": "struct WritingAgentPanel: View"
+        },
+        {
+          "file": "App/Review/InspectorView.swift",
+          "needle": "model.state.inspectorTab == .assistant ? PaperTheme.paper"
+        },
+        {
+          "file": "App/Shared/PaperTheme.swift",
+          "needle": "static let inspiration ="
         },
         {
           "file": "App/Workspace/WorkspaceView.swift",
@@ -263,7 +285,8 @@
       "done": [
         "创建空稿，动笔后进入文章库，可按标题或任一块的正文检索，无标题稿用正文首行显示",
         "文件夹侧栏可收起，画廊与列表按日期分组，切换浏览方式时保留当前编辑页",
-        "写作时保留文件名和 Draft 助手，保存失败时显示提示。文件名跟随正文栏位置，点击可在 Finder 中定位，右键可共享",
+        "单篇、列表和画廊工具栏共用「＋ 新建文章」，与 ⌘N 一样在当前文件夹开始新稿。窄窗缩短文件名和文件夹名，保留操作按钮",
+        "写作时工具栏显示文件名和 Draft 助手，保存失败时显示提示。文件名跟随正文栏位置，点击可在 Finder 中定位，右键可共享",
         "共享会话提交后校正窗口中的文章、选区、审阅与弹窗引用",
         "按文章 ID 与修订号校验整篇编辑，提供手动复制当前摘录的动作",
         "从「文件」菜单导出 Markdown 或保存到 Notion，从「工作区」菜单搜索稿件、复制摘录、查看修订与审阅",
@@ -271,7 +294,7 @@
         "校验引用原句与检索来源，确认记忆后跨稿使用，明确保存候选 Markdown 时新建独立文章",
         "持久最新修订摘要与差量。另存分配稳定文章 ID，从原稿副本保存后继续保持原稿选中。",
         "打开灵感草稿前先确认当前正文，按固定稿件 ID 打开或新建，并把光标放在正文末尾",
-        "保存灵感时写入子目录并刷新侧栏灵感文件夹，保留正在编辑的稿件和筛选条件",
+        "保存灵感时写入子目录并刷新侧栏中带灵感星的「灵感」文件夹，保留正在编辑的稿件和筛选条件",
         "草稿先显示本机默认标题，随后采用 Draft 助手根据灵感原文拟出的有效标题，保留作者的手动修改"
       ],
       "next": [
@@ -291,12 +314,20 @@
           "needle": "model.revealArticle(article.id)"
         },
         {
+          "file": "App/Workspace/ArticleSidebar.swift",
+          "needle": "if name == WorkspaceStore.ideaFolderName"
+        },
+        {
           "file": "App/Workspace/WorkspaceView.swift",
           "needle": "Button(action: model.revealArticle)"
         },
         {
           "file": "App/Workspace/WorkspaceView.swift",
           "needle": "private var windowToolbar: some ToolbarContent"
+        },
+        {
+          "file": "App/Workspace/WorkspaceView.swift",
+          "needle": "Button(\"新建文章\", systemImage: \"plus\", action: model.createArticle)"
         },
         {
           "file": "App/Workspace/WorkspaceCommands.swift",

@@ -231,7 +231,14 @@ struct EditorInteractionTests {
   @MainActor private static func checkWindowControls(
     in window: OffscreenTestWindow, model: WorkspaceViewModel, draft: UUID
   ) throws {
+    func checkNewArticleButton() throws {
+      try window.waitFor("Expected one New Article button in \(model.state.presentation)") {
+        window.toolbar?.visibleItems?.filter { $0.label == "新建文章" }.count == 1
+      }
+    }
+
     let page = window.web
+    try checkNewArticleButton()
     try expect(
       try window.js(
         """
@@ -249,6 +256,7 @@ struct EditorInteractionTests {
       return try window.js("!document.activeElement?.classList.contains('ProseMirror')") as? Bool
         == true
     }
+    try checkNewArticleButton()
     model.openArticle(draft)
     try window.waitFor("Opening the same article must restore keyboard focus") {
       try window.js("document.activeElement === window.beforeProofreading") as? Bool == true
@@ -257,6 +265,7 @@ struct EditorInteractionTests {
     try window.waitFor("The article list must fit beside the same editor") {
       model.state.presentation == .list && (window.web?.bounds.width ?? 0) < 700
     }
+    try checkNewArticleButton()
     try window.waitFor("The list must let the text use a full column beside the block controls") {
       try window.js("document.querySelector('.bn-editor p').getBoundingClientRect().left === 48")
         as? Bool == true
@@ -269,6 +278,7 @@ struct EditorInteractionTests {
         && model.currentArticle?.id == draft && window.web === page
         && (window.web?.bounds.width ?? 0) > 700
     }
+    try checkNewArticleButton()
     withTransaction(transaction) { model.toggleAssistant() }
     try window.waitFor("Closing the assistant must restore the list") {
       !model.state.inspectorVisible && model.state.presentation == .list

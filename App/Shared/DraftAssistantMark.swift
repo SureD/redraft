@@ -1,12 +1,16 @@
 import SwiftUI
 
 struct DraftAssistantMark: View {
+  static var buttonIcon: some View {
+    DraftAssistantMark().frame(width: 18, height: 18)
+  }
+
   var body: some View {
     ZStack(alignment: .topTrailing) {
       Spark(hasEyes: true)
-        .fill(PaperTheme.ink, style: FillStyle(eoFill: true))
+        .fill(PaperTheme.inspiration.gradient, style: FillStyle(eoFill: true))
       Spark(hasEyes: false)
-        .fill(PaperTheme.accent)
+        .fill(PaperTheme.inspiration)
         .scaleEffect(0.3, anchor: .topTrailing)
     }
     .aspectRatio(1, contentMode: .fit)

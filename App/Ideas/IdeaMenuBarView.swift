@@ -4,6 +4,7 @@ struct IdeaMenuBarView: View {
   @ObservedObject var store: IdeaStore
   let saveIdea: () -> Void
   let retrySync: () -> Void
+  let openMainWindow: () -> Void
   let openDraft: (IdeaEntry.ID) -> Void
   @FocusState private var editorFocused: Bool
   @State private var showsAll = false
@@ -14,6 +15,8 @@ struct IdeaMenuBarView: View {
     VStack(alignment: .leading, spacing: 6) {
       if store.issue != .load {
         composer
+      } else {
+        openButton.padding(.horizontal, 10)
       }
       if let issue = store.issue {
         issueRow(issue)
@@ -32,6 +35,14 @@ struct IdeaMenuBarView: View {
     .defaultFocus($editorFocused, true)
   }
 
+  private var openButton: some View {
+    Button("打开 Redraft", systemImage: "macwindow", action: openMainWindow)
+      .labelStyle(.titleAndIcon)
+      .buttonStyle(.borderless)
+      .controlSize(.small)
+      .help("显示 Redraft 主窗口")
+  }
+
   private var composer: some View {
     VStack(spacing: 0) {
       TextEditor(text: Binding(get: { store.draftText }, set: store.updateDraft))
@@ -46,7 +57,9 @@ struct IdeaMenuBarView: View {
         .accessibilityLabel("灵感正文")
         .accessibilityIdentifier("idea-body")
 
-      HStack(spacing: 8) {
+      HStack(spacing: 12) {
+        openButton
+        Spacer()
         if store.entries.count > recentCount {
           Button(showsAll ? "收起历史" : "查看全部灵感", systemImage: showsAll ? "chevron.up" : "ellipsis") {
             showsAll.toggle()
@@ -54,7 +67,6 @@ struct IdeaMenuBarView: View {
           .labelStyle(.iconOnly)
           .help(showsAll ? "收起历史" : "查看全部灵感")
         }
-        Spacer()
         Button("保存") {
           saveIdea()
           editorFocused = true

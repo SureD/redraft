@@ -143,31 +143,40 @@ struct WorkspaceView: View {
       }
     } else if browsing {
       ToolbarItem(placement: .navigation) {
-        Text(model.state.folder ?? "所有稿件")
+        let folder = model.state.folder ?? "所有稿件"
+        Text(folder)
           .font(.headline)
           .lineLimit(1)
+          .frame(maxWidth: detailWidth / 3, alignment: .leading)
           .padding(.leading, 12)
+          .help(folder)
+          .id(detailWidth)
       }
       .sharedBackgroundVisibility(.hidden)
       ToolbarItem {
         Button("列表视图", systemImage: "list.bullet", action: model.showList)
           .help("列表视图 · ⌘1")
       }
-      ToolbarItem {
-        Button("新建文章", systemImage: "square.and.pencil", action: model.createArticle)
-          .help("新建文章 · ⌘N")
-      }
     } else if let article = model.currentArticle {
-      // Remeasure only the filename so a long title cannot push the assistant into overflow.
+      // Remeasure only the filename so a long title cannot push actions into overflow.
       ToolbarItem(placement: .navigation) { documentTitle(article).id(detailWidth) }
         .sharedBackgroundVisibility(.hidden)
       ToolbarSpacer(.flexible)
+    }
+    if model.state.section == .articles {
       ToolbarItem(placement: .primaryAction) {
-        AssistantButton(
-          active: inspectorVisible && model.state.inspectorTab == .assistant,
-          action: model.toggleAssistant)
+        Button("新建文章", systemImage: "plus", action: model.createArticle)
+          .labelStyle(.titleAndIcon)
+          .help("新建文章 · ⌘N")
       }
-      .sharedBackgroundVisibility(.hidden)
+      if !browsing, model.currentArticle != nil {
+        ToolbarItem(placement: .primaryAction) {
+          AssistantButton(
+            active: inspectorVisible && model.state.inspectorTab == .assistant,
+            action: model.toggleAssistant)
+        }
+        .sharedBackgroundVisibility(.hidden)
+      }
     }
   }
 
@@ -177,7 +186,9 @@ struct WorkspaceView: View {
     // In unified windows the navigation area starts just after the sidebar or window controls.
     let origin: CGFloat = model.state.sidebarVisible && !inspectorVisible ? 4 : 136
     let leading = max(12, list + inset - origin)
-    let available = max(72, detailWidth - origin - leading - AssistantButton.targetSize - 48)
+    let newArticleWidth: CGFloat = 96
+    let actions = newArticleWidth + AssistantButton.targetSize
+    let available = max(72, detailWidth - origin - leading - actions - 48)
     return HStack(spacing: 8) {
       if let file = model.articleLocation {
         Button(action: model.revealArticle) {
@@ -223,11 +234,10 @@ private struct AssistantButton: View {
 
   var body: some View {
     Button(action: action) {
-      DraftAssistantMark()
-        .frame(width: 18, height: 18)
+      DraftAssistantMark.buttonIcon
         .frame(width: Self.targetSize, height: Self.targetSize)
         .background(
-          active ? PaperTheme.selection : hovering ? PaperTheme.fill : .clear,
+          active ? PaperTheme.inspiration.opacity(0.18) : hovering ? PaperTheme.fill : .clear,
           in: RoundedRectangle(cornerRadius: 8)
         )
         .contentShape(Rectangle())

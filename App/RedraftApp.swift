@@ -325,6 +325,7 @@ private final class LibraryLifecycle: NSObject, NSApplicationDelegate, Observabl
     ideaStatusItem = IdeaStatusItem(
       store: ideas, saveIdea: { [weak self] in self?.saveIdea() },
       retrySync: { [weak self] in self?.retryIdeaSync() },
+      openMainWindow: { [weak self] in self?.showMainWindow() },
       openDraft: { [weak self] in self?.requestIdeaDraft($0) })
   }
 

@@ -13,9 +13,12 @@ struct NativeUISnapshots {
       fileURLWithPath: CommandLine.arguments.dropFirst().first ?? ".build/ui-snapshots")
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let model = try WorkspaceViewModel(
-      source: DemoWorkspaceContentSource(), reviewProvider: DemoReviewProvider())
+      store: WorkspaceStore(seed: DemoWorkspaceContentSource().load()),
+      reviewProvider: DemoReviewProvider(), agentRuntime: SnapshotAssistant(),
+      agentDelay: .seconds(3600))
+    let balcony = model.articles.first { $0.title == "阳台的一年" }!
     let host = NSHostingView(
-      rootView: WorkspaceView(model: model).environment(
+      rootView: WorkspaceView(model: model, linkedIdeaDraftIDs: [balcony.id]).environment(
         \.documentImageResolver, DemoImageResolver()))
     host.sizingOptions = []
     host.autoresizingMask = [.width, .height]
@@ -103,7 +106,6 @@ struct NativeUISnapshots {
     model.newArticle()
     try capture("new-article-light", editorWidth: 992)
     let page = window.web
-    let balcony = model.articles.first { $0.title == "阳台的一年" }!
     model.openArticle(balcony.id)
     try window.waitFor("The document list did not open the selected article") {
       model.currentArticle?.id == balcony.id
@@ -153,10 +155,32 @@ struct NativeUISnapshots {
     withTransaction(transaction) { model.toggleAssistant() }
     try capture("assistant", width: 1000, height: 660, editorWidth: 680)
     try capture("assistant-compact-dark", width: 780, height: 560, dark: true, editorWidth: 460)
+    guard model.sendToAgent("这句话怎么写得更生动？", selection: "在朝南的小阳台上摆了三个花盆。")
+    else { throw PaperTestFailure(message: "Cannot start the sample conversation") }
+    try window.waitFor("The sample reply did not reach the assistant") {
+      model.agent.exchanges.last?.state == .completed
+    }
+    try capture("assistant-reply", width: 1000, height: 660, editorWidth: 680)
+    try capture("assistant-reply-dark", width: 780, height: 560, dark: true, editorWidth: 460)
     withTransaction(transaction) { model.toggleAssistant() }
     model.showGallery()
     try window.waitFor("Missing search gallery") { model.state.presentation == .gallery }
     model.state.articleQuery = "没有匹配的文档示例"
     try capture("document-search-empty", width: 780, height: 560)
+    model.browseFolder(WorkspaceStore.ideaFolderName)
+    try window.waitFor("The Ideas folder must show only the linked draft") {
+      model.state.folder == WorkspaceStore.ideaFolderName
+        && model.filteredArticles.map(\.id) == [balcony.id]
+    }
+    try capture("ideas-light", width: 780, height: 560)
+    try capture("ideas-dark", width: 780, height: 560, dark: true)
+  }
+}
+
+private struct SnapshotAssistant: AgentRuntime {
+  let identifier = "snapshot"
+
+  func run(_ turn: AgentTurn, tools: AgentToolbox) async throws -> String {
+    "可以让读者看见阳台有多小。\n\n朝南的阳台只够摆下三个花盆，第四个得挤到窗台上。"
   }
 }
