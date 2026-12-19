@@ -187,7 +187,7 @@ export function BlockToolsController({ editor, canUse }: ToolsProps) {
     const showForCursor = (event: KeyboardEvent) => {
       const contextKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
       if (!contextKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing ||
-        !canUse() || suggestions.shown()) return;
+        event.keyCode === 229 || !canUse() || suggestions.shown()) return;
       const { block } = editor.getTextCursorPosition();
       const element = body.querySelector(`.bn-block[data-id="${CSS.escape(block.id)}"] > .bn-block-content`);
       if (!element) return;

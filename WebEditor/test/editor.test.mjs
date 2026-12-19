@@ -504,6 +504,59 @@ test("real IME preedit never escapes; the committed change precedes composition 
   assert.match((await changes(p)).at(-1).blocks[0].id, uuid);
 });
 
+test("confirming IME input with Enter does not split the paragraph, while subsequent Enter does", async t => {
+  const p = await pageFor(t);
+  await open(p, [paragraph(a, "第一行")]);
+  await p.evaluate(() => {
+    const pm = document.querySelector(".ProseMirror");
+    window.redraft.focus("end");
+    pm.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    document.execCommand("insertText", false, "甲");
+    pm.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "甲" }));
+    const confirm229 = new KeyboardEvent("keydown", {
+      key: "Enter", code: "Enter", keyCode: 229, bubbles: true, cancelable: true,
+    });
+    Object.defineProperty(confirm229, "keyCode", { value: 229 });
+    pm.dispatchEvent(confirm229);
+  });
+  await p.waitForFunction(() => window.messages.some(m => m.kind === "composition" && !m.active));
+  assert.deepEqual((await changes(p)).at(-1).blocks.map(block => block.content[0]?.text ?? ""), ["第一行甲"]);
+
+  await p.evaluate(() => {
+    const pm = document.querySelector(".ProseMirror");
+    pm.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    document.execCommand("insertText", false, "乙");
+    pm.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "乙" }));
+    pm.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true,
+    }));
+  });
+  await p.waitForFunction(() => window.messages.filter(m => m.kind === "composition" && !m.active).length === 2);
+  assert.deepEqual((await changes(p)).at(-1).blocks.map(block => block.content[0]?.text ?? ""), ["第一行甲乙"]);
+
+  await p.keyboard.press("Enter");
+  await p.keyboard.insertText("第二行");
+  assert.deepEqual((await changes(p)).at(-1).blocks.map(block => block.content[0]?.text ?? ""), ["第一行甲乙", "第二行"]);
+
+  await p.evaluate(() => {
+    const pm = document.querySelector(".ProseMirror");
+    pm.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    document.execCommand("insertText", false, "丙");
+    pm.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "丙" }));
+    const space229 = new KeyboardEvent("keydown", {
+      key: " ", code: "Space", keyCode: 229, bubbles: true, cancelable: true,
+    });
+    Object.defineProperty(space229, "keyCode", { value: 229 });
+    pm.dispatchEvent(space229);
+    pm.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true,
+    }));
+    document.execCommand("insertText", false, "第三行");
+  });
+  await p.waitForFunction(() => window.messages.filter(m => m.kind === "composition" && !m.active).length === 3);
+  assert.deepEqual((await changes(p)).at(-1).blocks.map(block => block.content[0]?.text ?? ""), ["第一行甲乙", "第二行丙", "第三行"]);
+});
+
 test("heading controls line up in the gutter and wide tables use the whole writing column", async t => {
   const p = await pageFor(t);
   await open(p, [

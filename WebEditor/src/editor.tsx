@@ -59,6 +59,7 @@ class WritingSession {
   private proofreadingID?: string;
   private readonly events = new AbortController();
   private composing = false;
+  private pendingCompositionConfirm = false;
   private finishTimer?: number;
   private imageUploads = 0;
   private nextEditable?: boolean;
@@ -124,12 +125,42 @@ class WritingSession {
     body.addEventListener("compositionend", () => {
       // On WebKit the DOM observer can still have the commit queued *after*
       // compositionend. Let the input and ProseMirror's end-composition pass finish.
+      this.pendingCompositionConfirm = true;
       clearTimeout(this.finishTimer);
       this.finishTimer = window.setTimeout(() => {
         this.finishTimer = undefined;
         this.endComposition();
       }, compositionSettleMilliseconds);
     }, opts);
+    host.addEventListener("keydown", event => {
+      if (!(event.target instanceof Node) || !body.contains(event.target)) return;
+      if (event.isComposing) {
+        this.pendingCompositionConfirm = false;
+        return;
+      }
+      const imeKey = event.keyCode === 229 || event.key === "Process";
+      if (imeKey) {
+        // WebKit dispatches keydown(keyCode 229, isComposing false) after compositionend
+        // for the key that confirmed an IME candidate. Block ProseMirror/BlockNote keymaps
+        // without interfering with non-composing keys that start a new composition.
+        const wasPending = this.pendingCompositionConfirm;
+        this.pendingCompositionConfirm = false;
+        if (this.composing || wasPending || event.key === "Enter") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+      if (this.pendingCompositionConfirm) {
+        this.pendingCompositionConfirm = false;
+        if (event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      }
+    }, opts);
+    host.addEventListener("keyup", () => { this.pendingCompositionConfirm = false; }, opts);
+    host.addEventListener("pointerdown", () => { this.pendingCompositionConfirm = false; }, opts);
     body.addEventListener("keydown", event => {
       if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -203,6 +234,7 @@ class WritingSession {
     if (!this.editable) return;
     clearTimeout(this.finishTimer);
     this.finishTimer = undefined;
+    this.pendingCompositionConfirm = false;
     if (this.composing) return;
     this.composing = true;
     post({ kind: "composition", token: this.token, active: true });
@@ -210,6 +242,7 @@ class WritingSession {
 
   private endComposition() {
     if (!this.composing || current !== this) return;
+    this.pendingCompositionConfirm = false;
     this.publish(true);
     this.composing = false;
     post({ kind: "composition", token: this.token, active: false });

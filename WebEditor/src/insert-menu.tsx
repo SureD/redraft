@@ -52,7 +52,7 @@ function InsertOptions({ editor, canUse, query }: MenuProps & { query: string })
   useLayoutEffect(() => {
     const body = editor.domElement!;
     const navigate = (event: KeyboardEvent) => {
-      if (!canUse() || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!canUse() || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (items.length && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault();
         const step = event.key === "ArrowLeft" ? -1 : 1;

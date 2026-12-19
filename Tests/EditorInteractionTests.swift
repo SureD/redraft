@@ -121,6 +121,28 @@ struct EditorInteractionTests {
         && model.currentArticle?.blocks.last?.plainText.contains("已确认")
           == true,
       "Save must wait for newly confirmed composition text to reach the native article")
+    let blockCountBeforeIMEEnter = model.currentArticle?.blocks.count ?? 0
+    _ = try window.js(
+      """
+      (() => {
+        const pm = document.querySelector('.ProseMirror');
+        window.redraft.focus('end');
+        pm.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        document.execCommand('insertText', false, '同行');
+        pm.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '同行' }));
+        const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'keyCode', { value: 229 });
+        pm.dispatchEvent(ev);
+        return true;
+      })()
+      """)
+    try window.waitFor("Confirming IME input with Enter must stay on the same paragraph") {
+      !model.composingInEditor
+        && model.currentArticle?.blocks.last?.plainText.contains("已确认同行") == true
+    }
+    try expect(
+      model.currentArticle?.blocks.count == blockCountBeforeIMEEnter,
+      "IME confirmation Enter must not split the paragraph into a new line")
     model.beginReview()
     try window.waitFor("Demo annotation did not target the saved paragraph") {
       model.currentArticle?.phase == .ready
@@ -311,7 +333,32 @@ struct EditorInteractionTests {
         windowNumber: window.windowNumber, context: nil, characters: "\r",
         charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
     else { throw PaperTestFailure(message: "Missing native title field editor") }
+    try expect(
+      fieldEditor.selectedRange() == NSRange(location: (title as NSString).length, length: 0),
+      "Focusing the native title must place the caret at the end without selecting all text")
+    fieldEditor.setMarkedText(
+      "x", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
     fieldEditor.keyDown(with: enter)
+    try expect(
+      window.firstResponder === fieldEditor && !fieldEditor.hasMarkedText()
+        && fieldEditor.selectedRange().length == 0,
+      "Return during IME composition in the title must confirm without selecting text or leaving it"
+    )
+    fieldEditor.deleteBackward(nil)
+    var selectedTextOnReturn = false
+    let selectionObserver = NotificationCenter.default.addObserver(
+      forName: NSTextView.didChangeSelectionNotification, object: fieldEditor, queue: nil
+    ) { _ in
+      MainActor.assumeIsolated {
+        if fieldEditor.selectedRange().length > 0 { selectedTextOnReturn = true }
+      }
+    }
+    defer { NotificationCenter.default.removeObserver(selectionObserver) }
+    fieldEditor.keyDown(with: enter)
+    try expect(
+      !selectedTextOnReturn,
+      "Return after finishing the title must not select all title text")
     try window.waitFor("Return in the title must move the caret to the first paragraph") {
       try window.js(
         """
